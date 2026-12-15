@@ -136,6 +136,8 @@ function observe(){
 async function checkDelivery(page,main,responses){
   const html=await main.text()
   assert.match(html,/<title>swingverse<\/title>/)
+  assert.doesNotMatch(html,/renderboy|earthtojake|id="(?:made-with|dawn-made)"/i)
+  assert(html.includes(readFileSync(new URL('../LICENSE',import.meta.url),'utf8').trim()),'Missing game license')
   assert.doesNotMatch(html,/\/scene\/|\.(?:glb|gltf|bin|fbx)\b/i)
   assert.equal(main.headers()['x-content-type-options'],'nosniff')
   const downloaded=responses.filter(res=>blocks.includes(pathOf(res)))
@@ -367,11 +369,8 @@ async function checkShare(){
     assert.equal(tags.canonical,origin+'/')
     assert.equal(tags['og:url'],origin+'/')
     for(const key of ['og:image','twitter:image'])assert.match(tags[key],new RegExp('^'+origin+'/share\\.jpg(\\?v=\\w+)?$'),key)
-    assert.equal(tags['twitter:creator'],tags['twitter:site'])
-    assert.equal(tags['twitter:card'],'player')
-    assert.match(tags['twitter:site'],/^@\w+$/,'X requires twitter:site on a player card')
-    assert.equal(tags['twitter:player'],origin+'/')
-    assert.deepEqual([tags['twitter:player:width'],tags['twitter:player:height']],['1200','630'])
+    assert.equal(tags['twitter:card'],'summary_large_image')
+    for(const name of ['twitter:site','twitter:creator','twitter:player'])assert.equal(tags[name],undefined,name)
     // The image the tags name is served here, at its real size.
     const image=await page.request.get(new URL('/share.jpg',root).href)
     assert.equal(image.headers()['content-type'],'image/jpeg')
@@ -479,13 +478,7 @@ async function visit(touch){
     assert.equal(await page.locator('#dawn-percent').textContent(),'100%')
     assert.equal(await page.locator('#dawn').getAttribute('data-type'),'ready')
     assert.equal(await page.locator('#poster,#open-full').count(),0,'Poster or full-game link shown outside a frame')
-    assert.equal(await page.locator('a[href]:not(.credit a,.renderboy),img,.mark,.watermark').count(),0)
-    assert.equal(await page.locator('svg.logo:not(.renderboy svg)').count(),0)
-    // "Made with RenderBoy" in the corner and on the pause menu and race
-    // card, each leaving for its page in a tab of its own.
-    for(const [href,target,rel,text] of await page.locator('a.renderboy').evaluateAll(links=>links.map(a=>[a.href,a.target,a.rel,a.textContent])))
-      assert.deepEqual([href,target,rel,text],['https://renderboy.dev/?ref=swingverse','_blank','noopener','Made with RenderBoy'])
-    assert.equal(await page.locator('#made-with').count(),1)
+    assert.equal(await page.locator('a[href],img,.mark,.watermark,svg.logo,.credit,#made-with,#dawn-made').count(),0)
     assert.doesNotMatch(await page.locator('body').innerText(),/\bundefined\b|\bNaN\b/)
     await page.locator('.ink-controls.'+(touch?'touch':'keys')).waitFor()
     const script=assets.find(p=>p.endsWith('.js')&&front.includes(p))

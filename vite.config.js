@@ -8,7 +8,7 @@ import { framed, fullGame, newTab, plainClick, tabKey, guardLink } from './src/c
 // HTML and need absolute URLs, so the page head is written for one address:
 // change `origin` in a fork.
 const site={
-  origin:'https://swingverse.app',
+  origin:'https://swing.tools-3e5.workers.dev',
   title:'swingverse',
   description:'Swing between towers through a painted city at sunset. Free in your browser: explore, or race the clock.',
   image:'share/card.jpg',
@@ -17,10 +17,10 @@ const site={
   icon:'share/icon',
   color:'#18152f',
   // The X account credited on cards. Optional.
-  handle:'@earthtojake',
+  handle:null,
   // On X the link plays the game inside the post, framed at this size (the
   // share image's shape). Set it to null for a large image card instead.
-  player:{width:1200,height:630}
+  player:null
 }
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
@@ -93,6 +93,21 @@ async function icons(out){
       {src:'/icon-512.png',sizes:'512x512',type:'image/png'}
     ]
   },null,2)+'\n')
+}
+
+// Keep the copyright notices with the distributed game after minification.
+function licenses(){
+  const notices=['LICENSE','node_modules/three/LICENSE','node_modules/meshoptimizer/LICENSE.md',
+    'node_modules/@fontsource/barlow/LICENSE'].map(path=>readFileSync(path,'utf8').trim())
+  notices.unshift('ICT Face Model (ICT-FaceKit), MIT License\n'+
+    'Copyright (c) 2020 USC Institute for Creative Technologies\n'+
+    'https://github.com/ICT-VGL/ICT-FaceKit')
+  notices.push('Manhattan map derived from NYC Open Data, City of New York.\n'+
+    'https://opendata.cityofnewyork.us/overview/#termsofuse')
+  notices.push('Leaderboard word list adapted from Shutterstock (shortened with additions).\n'+
+    'https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words\n'+
+    'CC BY 4.0 https://creativecommons.org/licenses/by/4.0/')
+  return `<!--\n${notices.join('\n\n').replaceAll('--','- -')}\n-->`
 }
 
 // The game starts from a few lines at the end of the page. In a frame, such
@@ -196,6 +211,7 @@ function bootstrap(html,version){
   }
 }
 </script>
+${licenses()}
 </body>`)
 }
 
@@ -214,7 +230,7 @@ export default defineConfig(({command,mode})=>{
   const target=outputs[mode]
   // The capture build adds a deterministic ?proof clock for replays and tests.
   const capture=target==='capture'
-  const signup=process.env.SIGNUP==='on'
+  const signup=process.env.SIGNUP==='on'&&!!process.env.SIGNUP_URL
   if(!existsSync('out/pack.bin'))throw Error('Run npm run pack to prepare the scene.')
   if(['rooftops','crossings'].some(name=>!existsSync('out/sound/'+name+'.mp3'))){
     throw Error('Run npm run sound to prepare the audio.')
@@ -246,10 +262,10 @@ export default defineConfig(({command,mode})=>{
       // Origin allowed to report play counts, e.g. https://example.com. Empty disables it.
       __PLAY_ORIGIN__:JSON.stringify(mode==='edge'?process.env.PLAY_ORIGIN||'':''),
       // Get Updates, the email form in the pause menu and on the results card,
-      // is built in only with SIGNUP=on, posting to SIGNUP_URL. Without it the
+      // requires both SIGNUP=on and SIGNUP_URL. Without them the
       // form and its words are left out of the build.
       __SIGNUP__:signup,
-      __SIGNUP_URL__:JSON.stringify(signup?process.env.SIGNUP_URL||'https://api.earthtojake.com/subscribe':'')
+      __SIGNUP_URL__:JSON.stringify(signup?process.env.SIGNUP_URL:'')
     },
     // The people's portraits stay files, fetched when the Character panel shows them.
     build:{target:'es2022',outDir:'out/'+target,chunkSizeWarningLimit:6000,

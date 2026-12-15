@@ -1,14 +1,12 @@
 # swingverse
 
-**[Play it in your browser: swingverse.app](https://swingverse.app/)**
+**[Play Swingverse in your browser](https://swing.tools-3e5.workers.dev/)**
 
 An open-world, third-person rope-swinging game in a painterly Brooklyn at dusk. Swing between towers, dive down avenues, climb walls, ride the trains, ferries and aerial tram, and race the clock from the summit through checkpoints of light, round the city and across the bridge. The whole city is built in code and painted by custom shaders in Three.js.
 
-[![Leaping off a Brooklyn rooftop at sunset](docs/screenshot.jpg)](https://swingverse.app/)
+[![Leaping off a Brooklyn rooftop at sunset](docs/screenshot.jpg)](https://swing.tools-3e5.workers.dev/)
 
-[![Swinging through the city](docs/preview.webp)](https://swingverse.app/)
-
-[Watch the 30-second trailer](https://x.com/earthtojake/status/2131870709098107222)
+[![Swinging through the city](docs/preview.webp)](https://swing.tools-3e5.workers.dev/)
 
 ## Controls
 
@@ -146,11 +144,11 @@ npx wrangler login
 npm run deploy    # packs, builds out/edge, then runs wrangler deploy
 ```
 
-To use your own domain, uncomment `routes` in `wrangler.jsonc` and set `origin` in `site` at the top of [`vite.config.js`](vite.config.js): link previews need absolute URLs, so the page title, description, share image ([`share/card.jpg`](share/card.jpg)) and icons ([`share/`](share)) are written into the HTML for that address. Other apps show a large image card for the link; on X it is a player card that plays the game inside the post. The page tells for itself when it is framed: it then shows the share image with a tap-to-play button and loads nothing heavy until the tap, and opened directly it starts the game at once. The page may be framed by itself and by X (`frame-ancestors` in [`worker/index.js`](worker/index.js)), and must stay so, as posts keep framing the link they were made with; every other path refuses framing. Set `player` in `site` to `null` for a large image card on X too. If you turn on Cloudflare Web Analytics for the site, `node test/browser.mjs https://your.domain/ --edge` checks the live deployment, including the analytics beacon.
+To use your own domain, uncomment `routes` in `wrangler.jsonc` and set `origin` in `site` at the top of [`vite.config.js`](vite.config.js): link previews need absolute URLs, so the page title, description, share image ([`share/card.jpg`](share/card.jpg)) and icons ([`share/`](share)) are written into the HTML for that address. Link previews use a large image. The page tells for itself when it is framed: it then shows the share image with a tap-to-play button and loads nothing heavy until the tap, and opened directly it starts the game at once. The page may be framed by itself and by X (`frame-ancestors` in [`worker/index.js`](worker/index.js)), and must stay so, as posts keep framing the link they were made with; every other path refuses framing. For a player card on X, set `site.handle` to your account and `site.player` to `{width:1200,height:630}`. If you turn on Cloudflare Web Analytics for the site, `node test/browser.mjs https://your.domain/ --edge` checks the live deployment, including the analytics beacon.
 
 To move the game to a new address, serve it at both (add the new one to `routes`) and set `HOME` in `vars` to the new origin, e.g. `"vars": {"HOME": "https://new.example.com"}`. Pages and files asked for at any other address then answer `301` to the same path and query at `HOME`, while play counts, load counts and race requests are still answered where they arrive, so games opened before the move finish their sessions. Build with `PLAY_ORIGIN` set to the new origin.
 
-Built with `SIGNUP=on`, the game shows a **Get Updates** form in the pause menu and on the results card, which sends the email address, where in the game it was entered and the anonymous play ID to api.earthtojake.com, to send news about new things the author makes.
+The optional **Get Updates** form requires both `SIGNUP=on` and `SIGNUP_URL`. It sends the email address, the form location and the anonymous play ID to the configured endpoint.
 
 ### Play counts
 
