@@ -11,28 +11,30 @@ import worker from '../worker/index.js'
 import { start as island } from '../src/game/routes/manhattan.js'
 import { leaving } from './leaving.mjs'
 
-const {values:{edge,local,minimal,keys,touch,help},positionals}=parseArgs({allowPositionals:true,options:{
+const {values:{edge,local,production,minimal,keys,touch,help},positionals}=parseArgs({allowPositionals:true,options:{
   edge:{type:'boolean'},local:{type:'boolean'},minimal:{type:'boolean'},keys:{type:'boolean'},touch:{type:'boolean'},
-  help:{type:'boolean'}
+  production:{type:'boolean'},help:{type:'boolean'}
 }})
-if(help||positionals.length>1||touch&&(minimal||keys)||local&&(edge||positionals.length)){
-  console.log(`Usage: node test/browser.mjs [--local | [URL] [--edge]] [--minimal | --keys | --touch]
+if(help||positionals.length>1||touch&&(minimal||keys)||local&&(edge||positionals.length)||production&&!local){
+  console.log(`Usage: node test/browser.mjs [--local [--production] | [URL] [--edge]] [--minimal | --keys | --touch]
 Default: http://127.0.0.1:4173/ serving out/build. Start npm run preview first.
 --local    Serve out/test on a temporary loopback port. Used by npm test.
+--production  With --local, serve the existing out/edge build.
 --edge     Check a deployment of out/edge, with Cloudflare Web Analytics enabled.
 --minimal  Keyboard visits with gameplay, pause and reset only. Skips the touch visits.
 --keys     The keyboard half: both cities by keyboard and mouse.
 --touch    The touch half: link previews and the framed poster, then both cities on a
            phone, upright and on its side.
 The halves can run side by side; with neither, one run does both.
-Set CHROME to override Chromium. Screenshots go to out/shots/.`)
+Set CHROME to override Chromium. On Windows, set SWING_D3D11=1 to use Direct3D 11.
+Screenshots go to out/shots/.`)
   process.exit(help?0:1)
 }
 const root=new URL(positionals[0]||'http://127.0.0.1:4173/')
 assert.equal(root.href,root.origin+'/','Supply the site root without query parameters')
 assert(edge||['127.0.0.1','localhost','[::1]'].includes(root.hostname),'Pass --edge for a public deployment')
 const out=fileURLToPath(new URL('../out/',import.meta.url))
-const target=local?'test':edge?'edge':'build'
+const target=edge||production?'edge':local?'test':'build'
 const build=join(out,target)
 const shots=join(out,'shots',target)
 mkdirSync(shots,{recursive:true})
@@ -68,7 +70,9 @@ const cache=join(homedir(),'.cache/ms-playwright')
 const executablePath=process.env.CHROME||(existsSync(cache)&&readdirSync(cache)
   .filter(n=>n.startsWith('chromium_headless_shell-')).sort().reverse()
   .map(n=>join(cache,n,'chrome-headless-shell-linux64/chrome-headless-shell')).find(existsSync))||undefined
-const args=['--use-angle=swiftshader','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl']
+const args=process.platform==='win32'&&process.env.SWING_D3D11==='1'
+  ?['--enable-gpu','--use-angle=d3d11','--enable-webgl']
+  :['--use-angle=swiftshader','--disable-dev-shm-usage','--enable-unsafe-swiftshader','--enable-webgl']
 const browser=await chromium.launch({executablePath,args})
 const start=performance.now()
 const log=(...items)=>console.log(((performance.now()-start)/1000).toFixed(1)+'s',...items)
@@ -242,6 +246,7 @@ async function pressed(page,name,value){
 async function pause(page){
   await page.keyboard.press('Escape')
   await page.locator('dialog[open]').waitFor()
+  assert.equal(await page.locator('dialog[open] a[href],.credit,#made-with,#dawn-made').count(),0,'Unexpected link or credit while paused')
   const t=await page.evaluate(()=>qa.time)
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
   assert.equal(await page.evaluate(()=>qa.time),t,'Time advanced during pause')
