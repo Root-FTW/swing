@@ -34,8 +34,41 @@ Run from the repo root with the local Node 24 executable.
   revisions, tests the merged game, pushes the exact tested commit by fast-forward
   and publishes the Worker. The local state advances only after live verification.
 
-Conflicts, unsafe changes, a different active Worker, local edits or a failed
-build stop publication. Inspect these before intervening. If a push succeeded
-and deployment failed, the next check still reports the pending release. If
+## Resolving an upstream change
+
+If `check` lists conflicts, its tree is for inspection only. For these conflicts
+or a clean merge that would restore promotions, use a fresh directory under
+the ignored `out/`. Substitute its path for `<review>` and the full IDs from
+`check` for `<fork>` and `<source>`. Run the commands from the main checkout.
+
+    git clone --quiet --no-hardlinks --no-checkout . <review>
+    git -C <review> switch --detach <fork>
+    git -C <review> merge --no-commit --no-ff <source>
+
+Inspect conflicts and both sides of each change. Keep compatible fixes, the
+fork's address, four protected characters, notices and promotion-free UI.
+Edit only the temporary copy and stage individual paths. Check for unmerged
+files, review the staged diff, then create the local two-parent commit.
+
+    git -C <review> diff --name-only --diff-filter=U
+    git -C <review> diff --cached --check
+    git -C <review> diff --cached
+    git -C <review> commit -m "Merge swingverse and retain fork customizations"
+    git -C <review> rev-parse HEAD
+    git fetch --no-tags --no-write-fetch-head <review> HEAD
+    node tools/fork/sync.mjs check <merge>
+
+Use that commit ID for `<merge>`. Review both diffs again with the new tree.
+Run `node tools/fork/sync.mjs publish <fork> <source> <merge>` only after
+review. The command verifies both parents and both remote tips, then uses
+the same build and release checks as a clean merge. Preserve the temporary
+copy until the exact commit has been published. Never push from that copy.
+
+Changes to active Worker settings, dependencies, install hooks, release tools
+from upstream or model files require separate review. Comment-only Worker edits
+and test commands named `test:*` still go through the ordinary diff review.
+An unexpected live Worker, local edits or a failed build stop publication.
+If a push succeeded and deployment failed, the next check still reports
+the pending release. If
 Cloudflare already accepted that commit, it is verified again without a duplicate
 upload. A failed live check leaves the deployment visible for investigation.

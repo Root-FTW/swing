@@ -29,7 +29,7 @@ assert(html.includes('<link rel="canonical" href="'+origin+'/">')&&client.includ
 for(const [name,value] of [['og:url',origin+'/'],['og:image',image],['twitter:image',image],['twitter:card','summary_large_image']])
   assert(html.includes('"'+name+'" content="'+value+'"'),'Wrong card tag '+name)
 // The reserved player-name list still protects the original author's name.
-const promo=/renderboy|earthtojake|swingverse\.app|made-with|dawn-made|class=["']credit["']|code on github|get updates|twitter:(site|creator|player)/i
+const promo=/renderboy|earthtojake|swingverse\.app|discord\.gg|discord(?:app)?\.com\/invite|made-with|dawn-made|class=["']credit["']|code on github|get updates|twitter:(site|creator|player)/i
 assert(!promo.test(html)&&!promo.test(client.replace('|earthtojake)$','')),'Promotional link or credit')
 const raw=/\.(glb|gltf|fbx)\b|data:model\/|pack\.bin\b|people\/\w+\.bin\b/i
 assert(!raw.test(html)&&!raw.test(client),'Direct model reference')

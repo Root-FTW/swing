@@ -11,17 +11,18 @@ import {release} from './release.mjs'
 const root=fileURLToPath(new URL('../../',import.meta.url))
 const out=join(root,'out'), file=join(out,'fork-release.json')
 const [mode='check',...expected]=process.argv.slice(2)
-assert(['check','rehearse','publish'].includes(mode)&&expected.length===(mode==='publish'?2:0),
-  'Usage: node tools/fork/sync.mjs [check | rehearse | publish FORK_SHA SOURCE_SHA]')
+assert((mode==='check'&&expected.length<=1)||(mode==='rehearse'&&!expected.length)||
+  (mode==='publish'&&[2,3].includes(expected.length)),
+  'Usage: node tools/fork/sync.mjs [check [MERGE_SHA] | rehearse | publish FORK_SHA SOURCE_SHA [MERGE_SHA]]')
 
 async function sync(){
   const config=JSON.parse(readFileSync(file,'utf8'))
   const [fork,source]=heads(root)
   const local=git(root,'rev-parse','HEAD')
-  if(mode==='publish')assert.deepEqual([fork,source],expected,'Recheck the new revisions')
+  if(mode==='publish')assert.deepEqual([fork,source],expected.slice(0,2),'Recheck the new revisions')
   let sha=local
   if(mode!=='rehearse'){
-    const next=plan(root,config.deployed,fork,source)
+    const next=plan(root,config.deployed,fork,source,mode==='check'?expected[0]:expected[2])
     if(!next){
       console.log('Current',JSON.stringify({fork,source,version:config.version}))
       return
