@@ -9,11 +9,14 @@ import {air} from './air.js'
 import {look} from './look.js'
 import {createQuality} from '../quality.js'
 import {perf} from '../perf.js'
+import {inPortions} from './portions.js'
 
 const prop=value=>({value})
-export function makeStage(canvas,{sky,art={},low=false,quality=createQuality({tier:low?'low':'high'})}){
-  const renderer=new T.WebGLRenderer({canvas,alpha:false,antialias:false,depth:false,powerPreference:'high-performance',
-    reversedDepthBuffer:true})
+// The renderer on a canvas. Throws when the canvas has no live context.
+export const makeRenderer=(canvas,powerPreference='high-performance')=>
+  new T.WebGLRenderer({canvas,alpha:false,antialias:false,depth:false,powerPreference,reversedDepthBuffer:true})
+export function makeStage(renderer,{sky,art={},low=false,portions=false,pads=false,quality=createQuality({tier:low?'low':'high'})}){
+  const canvas=renderer.domElement
   renderer.info.autoReset=false
   const camera=new T.PerspectiveCamera(44,1,.097,7800)
   // Keep centimetre details stable at the other end of the river. The
@@ -32,8 +35,12 @@ export function makeStage(canvas,{sky,art={},low=false,quality=createQuality({ti
   const u={time:prop(0),night:prop(0),sun:prop(new T.Vector3(.26,.225,-.94).normalize()),
     focus:prop(4.65),wind:prop(.55),lit:prop(1),paint:prop(1),sunRay:prop(new T.Vector3()),
     dusk:prop(0),vision:prop(0),weave:prop(swatches())}
-  const ctx={canvas,renderer,scene,camera,low,u,art,quality,shapes,ticks,
+  const ctx={canvas,renderer,scene,camera,low,portions,pads,u,art,quality,shapes,ticks,
     tick(fn){ticks.push(fn)},
+    // Called as each big step of the load begins (vitals.js, steps); on an
+    // iPhone or iPad it looks for an error of the one before (render/fault.js).
+    // remake: a change of size due at that place.
+    async step(name,remake){remake?.()},
     solid(x,y,z,w,h,d,{yaw=0,r=0,slope=0,tag='building',grip=true,roof=true,camera=true,player=true}={}){
       shapes.push({x,y,z,w,h,d,yaw,r,tag,grip,roof,camera,player,slope})
     },
@@ -92,10 +99,13 @@ export function makeStage(canvas,{sky,art={},low=false,quality=createQuality({ti
   // district first seen at speed would upload megabytes in one frame, so
   // draw everything once, hidden or not, into a single pixel while loading.
   function upload(){
-    const shown=[],culled=[],target=new T.WebGLRenderTarget(1,1)
+    const shown=[],culled=[],drawn=[],target=new T.WebGLRenderTarget(1,1)
+    const after=portions?inPortions():null
     scene.traverse(o=>{
       if(!o.visible){o.visible=true;shown.push(o)}
-      if(o.frustumCulled&&(o.isMesh||o.isLine||o.isPoints)){o.frustumCulled=false;culled.push(o)}
+      if(!(o.isMesh||o.isLine||o.isPoints))return
+      if(o.frustumCulled){o.frustumCulled=false;culled.push(o)}
+      if(after&&!Object.hasOwn(o,'onAfterRender')){o.onAfterRender=after;drawn.push(o)}
     })
     const active=renderer.getRenderTarget()
     try{
@@ -105,6 +115,7 @@ export function makeStage(canvas,{sky,art={},low=false,quality=createQuality({ti
       renderer.setRenderTarget(active)
       for(const o of shown)o.visible=false
       for(const o of culled)o.frustumCulled=true
+      for(const o of drawn)delete o.onAfterRender
       target.dispose()
     }
   }

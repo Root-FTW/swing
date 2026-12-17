@@ -2,15 +2,48 @@
 // stage, how long loading took, lost graphics contexts, error messages and
 // the frame rate pages kept in play, by day, device class and GPU family. A request adds to counts and leaves
 // no row of its own, so nothing here describes one visit.
+import {trouble} from './trouble.js'
+
 const devices=['phone','tablet','desktop']
 const families=['apple','adreno','mali','powervr','xclipse','intel','nvidia','amd','software','other','none']
 const details={
   stage:/^(?:page|scene|world|frame|input|failed)$/,
   time:/^(?:5|10|20|40|80|more)$/,
-  lost:/^(?:load|play)$/,
+  // While loading or in play, as the player saw it; or lost as it was made and
+  // saved by a later try, with which, and again once such a page has drawn or
+  // has lost that context too.
+  lost:/^(?:load|play|saved (?:[2-9]|drawn|lost))$/,
+  // Each lost context again, by what the page was doing, its city and whether
+  // it was in sight, once more if the browser gave the context back, and once
+  // more if its tab had lost one before; and
+  // the pages opened right after a loss that drew the game again. On an
+  // iPhone or iPad also the step of the load that failed, and the step after
+  // which the card first said it had no memory left. On an Android phone or
+  // tablet in Manhattan also, for a loss in play: the seconds into play, what
+  // was last done on the card, the seconds since the page's last turn to draw
+  // and whether Auto was at its lowest.
+  loss:/^(?:open|build|draw|early|play) (?:manhattan|sunset) (?:hidden|back|seen|restored|again)$|^(?:manhattan|sunset) returned$|^at (?:made|sent (?:25|50|75|100)|baked|player|programs|drawn|turned|picture) (?:manhattan|sunset)(?: memory)?$|^in (?:0|5|10|20|30) (?:size|bake|tile|none) (?:0|0\.5|2) (?:bottom|above)$/,
   error:/^[\da-f]{8} [\x20-\x7e]{1,80}$/,
   // A page's average frame rate over its first half minute of play, by city.
-  rate:/^(?:manhattan|sunset) (?:0|10|15|20|25|30|35|40|45|50|55)$/
+  rate:/^(?:manhattan|sunset) (?:0|10|15|20|25|30|35|40|45|50|55)$/,
+  // The same rate, for a page whose Auto chose where to start, with how.
+  start:/^(?:manhattan|sunset) (?:kept|lower|top) (?:0|10|15|20|25|30|35|40|45|50|55)$/,
+  // The same rate in Manhattan, with how it drew its squares, where that
+  // was chosen at random.
+  split:/^(?:view|reach) (?:0|10|15|20|25|30|35|40|45|50|55)$/,
+  // Whether Manhattan started its workers with the page, where that was
+  // chosen at random: as chosen, at the city built, and at the first frame
+  // with its load-time bucket.
+  early:/^(?:on|off) (?:drawn|chosen|world|frame (?:5|10|20|40|80|more))$/,
+  view:/^(?:0|8|16|32|64|128) (?:0|20|40|60|80|cut) (?:0|20|40|60|80) (?:0|10|15|20|25|30|35|40|45|50|55)$/,
+  floor:/^(?:0|8|16|32|64|128) (?:0|20|40|60|80|cut) (?:0|20|40|60|80) (?:0|10|15|20|25|30|35|40|45|50|55)$/,
+  // The same rate, with the main thread's own milliseconds per frame.
+  busy:/^(?:manhattan|sunset) (?:0|10|15|20|25|30|35|40|45|50|55) (?:0|5|10|20|30|45)$/,
+  // Where a load's time went, at its first frame: by city and the load's
+  // time band, each phase's seconds; or only that it was hidden for part
+  // of it. And a page hidden or closed while loading: where, after how long.
+  took:/^(?:manhattan|sunset) (?:5|10|20|40|80|more) (?:(?:download|stage|city|uploads|draws|rest) (?:0|2|5|15|40)|hidden)$/,
+  wait:/^(?:manhattan|sunset) (?:download|stage|city|uploads|draws|rest) (?:5|10|20|40|80|more)$/
 }
 // At most this many different error messages are kept per day. A flood of
 // invented messages cannot grow the table past it.
@@ -35,7 +68,10 @@ function reply(status){
   return new Response(null,{status,headers:{'Cache-Control':'no-store'}})
 }
 
-export async function vitals(request,db,now=Date.now(),chance=Math.random()){
+// `send` (tally.js), when given, takes the tallies to be added a few seconds
+// later with others, and the request is answered at once. The 90 days are
+// kept by the schedule (sweep, below), not here.
+export async function vitals(request,db,now=Date.now(),{send}={}){
   const size=Number(request.headers.get('Content-Length'))
   if(!db||request.method!=='POST'||request.headers.get('Origin')!==new URL(request.url).origin||
     request.headers.get('Content-Type')?.split(';')[0]!=='application/json'||
@@ -44,12 +80,21 @@ export async function vitals(request,db,now=Date.now(),chance=Math.random()){
   if(!valid(p))return reply(400)
   try{
     const today=date(now)
+    if(send){
+      send(p.events.map(([kind,detail])=>({table:'count',row:{day:today,device:p.device,gpu:p.gpu,kind,detail,n:1}})))
+      return reply(204)
+    }
     const add=db.prepare(count)
     await db.batch(p.events.map(([kind,detail])=>add.bind(today,p.device,p.gpu,kind,detail)))
-    // Keep 90 days. The table is small, so an occasional sweep is enough.
-    if(chance<.01)await db.prepare('DELETE FROM load_counts WHERE day<?').bind(date(now-89*day)).run()
     return reply(204)
-  }catch{
+  }catch(error){
+    trouble('vitals',error)
     return reply(503)
   }
+}
+
+// Keeps 90 days of tallies: run on the schedule, it takes off the days
+// before them, through the key's first column.
+export function sweep(db,now=Date.now()){
+  return db.prepare('DELETE FROM load_counts WHERE day<?').bind(date(now-89*day)).run()
 }

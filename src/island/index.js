@@ -22,14 +22,18 @@ import {kinds} from './dress/index.js'
 import {grounds} from './ground/index.js'
 import {facadeMaterials} from './facade/materials.js'
 import {pools} from './perf/pool.js'
-import {shed,trickle} from '../render/trickle.js'
+import {BATCH,shed,trickle} from '../render/trickle.js'
+import {bufferOf} from '../render/pad.js'
+import {byQuarter} from '../render/fault.js'
 import {release as letGo} from '../render/release.js'
 import {lodsOf,reachOf} from './perf/lods.js'
-import {chunk,CHUNK,SQUARE} from './perf/chunks.js'
+import {chunk,CHUNK,SQUARE,CELL as SIDE,bounds,written} from './perf/chunks.js'
+import {runner} from './perf/runs.js'
 import {sure,settled} from './perf/sure.js'
 import {fading,FADE} from './perf/fade.js'
 import {REACH as TIER,LOW as TIER_LOW} from './facade/kit.js'
 import {merged} from './perf/merged.js'
+import {foremost,under} from './perf/order.js'
 import {islandLook} from './look/index.js'
 import {islandLights} from './look/lights.js'
 import {lawnFinish,ROAD_SHADE} from './look/road.js'
@@ -48,6 +52,8 @@ import {keepAir} from './look/keep.js'
 import {CLEAR,FAR} from './landmarks/down-air.js'
 import {dockPrint} from '../world/river/dock/press.js'
 import {pack} from '../render/pack.js'
+import {pool,hiring} from './pool.js'
+import {asks} from './asks.js'
 
 const path = name => new URL(name,location.href.replace(/[?#].*$/,'').replace(/[^/]*$/,'')+'island/')
 
@@ -102,8 +108,6 @@ export const ARRIVE_MS = 3, SEND_BYTES = {high:3e6,low:1.2e6}, URGENT = 120
 export const CLOSE_BELOW = 70, CLOSE_ABOVE = 150, CLOSE_EVERY = 1.5
 // The plan (which tiles and layers to ask for, show and let go) is made
 // again when the player has moved this far.
-// What a phone sends to the card in one frame while loading: bytes, meshes.
-const TRICKLE = {bytes:12e6,count:200}
 // On a phone, its workers start again this long apart once play has begun.
 const GROW_AFTER = 4000
 const REPLAN = 24
@@ -120,7 +124,7 @@ const CELL = 32
 // The named downtown towers keep clear air against the sun (look/keep.js).
 const air = keepAir([
   'mix(100.,190.,deckB)','rgb = mix(rgb,flatB,mix(.9,.6,lateB)*','float depthB=distanceB*','float burnB = mist.x*sunsetB',
-  'return mix(washedB,emberB,'
+  'return burntB;'
 ].reduce((text,part) => {
   if (!text.includes(part)) throw new Error('The air changed: '+part)
   return text
@@ -132,7 +136,7 @@ const air = keepAir([
   .replace('float burnB = mist.x*sunsetB','float burnB = .3*mist.x*sunsetB')
   // Past half a kilometre the blocks keep deep, saturated bodies, as the
   // far skyline does, instead of fading to pastel.
-  .replace('return mix(washedB,emberB,','vec3 outB = mix(washedB,emberB,')
+  .replace('return burntB;','vec3 outB = burntB;')
   .replace(/\n}\n?$/,`
   float deepB = smoothstep(500.,1500.,reachB)*(1.-night);
   float greyB = dot(outB,vec3(.3,.55,.15));
@@ -145,77 +149,22 @@ const air = keepAir([
   .replace('mix(100.,190.,deckB)','mix(320.,640.,deckB)')
   .replace('rgb = mix(rgb,flatB,mix(.9,.6,lateB)*','rgb = mix(rgb,flatB,.35*mix(.9,.6,lateB)*'),{clear:CLEAR,far:FAR})
 
-// count workers, of which start begin at once; grow() starts the rest.
-function pool(count,start = count) {
-  const workers = [], queue = [], waiting = new Map()
-  let serial = 0
-  function add() {
-    const worker = new Worker(new URL('./worker.js',import.meta.url),{type:'module'})
-    worker.busy = null
-    worker.onmessage = ({data}) => {
-      if (data.ready) return
-      const job = waiting.get(data.id)
-      if (!job) return
-      if (data.part) { job.part?.(data); return }
-      waiting.delete(data.id)
-      worker.busy = null
-      if (data.error) job.reject(new Error(data.error))
-      else job.resolve(data)
-      next()
-    }
-    worker.onerror = event => {
-      event.preventDefault?.()
-      const job = worker.busy
-      if (job) { waiting.delete(job.message.id); job.reject(new Error(event.message || 'island worker failed')) }
-      worker.busy = null
-      next()
-    }
-    workers.push(worker)
-  }
-  for (let k = 0; k < start; k++) add()
-  function next() {
-    queue.sort((a,b) => a.priority()-b.priority())
-    for (const [k,worker] of workers.entries()) {
-      if (worker.busy || !queue.length) continue
-      // A pinned job waits for its own worker (which keeps what it needs).
-      const at = queue.findIndex(j => j.pin == null || j.pin === k)
-      if (at < 0) continue
-      const job = queue.splice(at,1)[0]
-      worker.busy = job
-      waiting.set(job.message.id,job)
-      worker.postMessage(job.message)
-    }
-  }
-  return {
-    run(message,{priority = () => 0,part,pin = null} = {}) {
-      return new Promise((resolve,reject) => {
-        queue.push({message:{...message,id:serial++},priority,part,pin,resolve,reject})
-        next()
-      })
-    },
-    // Start the rest, or one more (one: true); whether all have started.
-    grow(one = false) {
-      while (workers.length < count) { add(); if (one) break }
-      next()
-      return workers.length >= count
-    },
-    // Let every worker go, if none has work; jobs wait for grow().
-    retire() {
-      if (queue.length || workers.some(w => w.busy)) return false
-      for (const w of workers) w.terminate()
-      workers.length = 0
-      return true
-    },
-    get idle() { return !queue.length && workers.every(w => !w.busy) },
-    pending:() => queue.length+workers.filter(w => w.busy).length,
-    drop(test) {
-      for (let k = queue.length-1; k >= 0; k--) if (test(queue[k].message)) {
-        queue[k].reject(new Error('dropped'))
-        queue.splice(k,1)
-      }
-    }
-  }
+// A phone (the low tier) builds with two workers, not three: each holds its
+// own plan, far data and building heap, some 160 MB of the page's memory.
+// It loads with one, and lets it go before the traffic is made; both
+// start once play has begun (regrow below).
+function staff(low) {
+  const cores = typeof navigator === 'undefined' ? 2 : navigator.hardwareConcurrency || 2
+  const workers = Math.max(1,Math.min(low ? 2 : 3,cores-1))
+  return pool(workers,low ? 1 : workers)
 }
+// A worker starts only once the page's own thread is free a moment after
+// its script has come, and the island's stages run long: started as the
+// page loads (where the page starts them early, perf/early.js), they are
+// ready when the island is built. Workers hired for another tier than the
+// build's, or for a build that never began (dismiss), are let go.
+const hired = hiring(staff)
+export const hire = hired.hire, dismiss = hired.dismiss
 
 // Bytes a geometry holds on the graphics card.
 const bytesOf = g => {
@@ -234,7 +183,7 @@ const unpack = parcel => {
 // A geometry's sources are let go once they are on the graphics card.
 function discard() { this.array = null }
 function release(geometry) {
-  for (const a of Object.values(geometry.attributes)) a.onUpload(discard)
+  for (const a of Object.values(geometry.attributes)) bufferOf(a).onUpload(discard)
   geometry.index?.onUpload(discard)
 }
 
@@ -244,6 +193,8 @@ export async function island(ctx,progress) {
   // is made.
   choose(course)
   const {scene,u,camera} = ctx
+  // A tile's trim and layers draw only their squares in view (perf/runs.js).
+  const runs = runner(ctx.renderer?.getContext(),ctx.split)
   islandLook(ctx)
   // How far the island has come, for the loading screen. Each stage takes
   // about its share of the time the island takes to build, so the number
@@ -270,6 +221,62 @@ export async function island(ctx,progress) {
   const {grid,bands} = index
   const low = !!ctx.low
   const reach = low ? REACH.low : REACH.high
+  // Whether this page started its workers with it and asks them for its
+  // first jobs before its own stages (perf/early.js): then the workers it
+  // hired (above); else they are made after the materials, as they were.
+  const soon = !!ctx.early
+  let shop = hired.take(low,soon)
+  const player = new T.Vector3(), ahead = new T.Vector3(), velocity = new T.Vector3()
+  const facing = new T.Vector3(0,0,-1), last = new T.Vector3(Infinity,0,0)
+  let lastT = 0
+
+  // The far outlines, by regions of eight by eight tiles (below).
+  const regions = [], regionRows = Math.ceil(grid.rows/8)
+  for (let i = grid.i0; i < grid.i0+grid.cols; i += 8) for (let j = grid.j0; j < grid.j0+grid.rows; j += 8)
+    regions.push({cells:[i,i+8,j,j+8],box:[i*TILE,j*TILE,(i+8)*TILE,(j+8)*TILE],simple:null,full:null,state:null})
+  // The messages to the workers, the same ahead and when needed.
+  const ask = asks({index,path,low,pads:!!ctx.pads})
+  const span = (r,p) => Math.hypot(Math.max(r.box[0]-p.x,0,p.x-r.box[2]),Math.max(r.box[1]-p.z,0,p.z-r.box[3]))
+  // How far a tile is from p, across the ground.
+  const distance = (i,j,p) => {
+    const x0 = i*TILE, z0 = j*TILE
+    const dx = Math.max(x0-p.x,0,p.x-x0-TILE), dz = Math.max(z0-p.z,0,p.z-z0-TILE)
+    return Math.hypot(dx,dz)
+  }
+  // Nearest first, counting the way ahead; behind the camera last.
+  function rank(i,j) {
+    const d = Math.min(distance(i,j,player),distance(i,j,ahead)*.8)
+    const dx = (i+.5)*TILE-player.x, dz = (j+.5)*TILE-player.z
+    return d+(d > 150 && dx*facing.x+dz*facing.z < 0 ? BEHIND : 0)
+  }
+
+  // What the first plan (below) will ask of the workers, asked before it,
+  // so they build it while this thread makes the grounds and the landmarks:
+  // the far outlines, the tiles in reach of the start and, on a computer,
+  // the far outlines round it in full; with land too, the land. The answers
+  // wait for the stages that ask for them, which take them over as their
+  // own. A phone's one worker is handed its next job only between stages:
+  // there the far outlines come first, built while the stages run, and the
+  // land and the tiles once they are done, as before.
+  function askAhead(land) {
+    shop.ahead(ask.far(regions,true),{pin:0,priority:() => -1})
+    if (land) shop.ahead(ask.base())
+    if (!low) for (const region of regions) if (span(region,player) <= FAR_FULL.high)
+      shop.ahead(ask.far([region]),{pin:0,priority:() => REACH.high+span(region,player)})
+    const n = Math.ceil(reach/TILE)+1, at = new Map(index.tiles.map(e => [e[0]+','+e[1],e]))
+    for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+      const e = at.get(i+','+j)
+      if (e && distance(i,j,player) <= reach)
+        shop.ahead(ask.tile(e),{priority:() => rank(i,j)})
+    }
+  }
+  // Started early, all of it now, before the materials.
+  if (soon) askAhead(true)
+  // A worker starts only in a moment this thread is free, after its script
+  // has come; a phone's grounds and landmarks give it none (above). Started
+  // early, until it has started they leave it one between each of them:
+  // nothing has been built yet that could come in beside them.
+  const opening = () => soon && low && !shop.started ? new Promise(resolve => setTimeout(resolve)) : null
   // The island is long: see it whole from high up.
   camera.far = 26000
   camera.updateProjectionMatrix()
@@ -352,8 +359,13 @@ export async function island(ctx,progress) {
   while (tileCells.has(spare)) spare++
   const held = []
   let collide = shapes => held.push(shapes)
+  // How the scenery drawn from everywhere is cut (perf/chunks.js), below.
+  const cutting = {margin:60,free:true,pads:ctx.pads,each:low ? 0 : CHUNK.each,runs,only:o => !/^Island (far|near|props|-?\d)/.test(o.name)}
   const api = {T,ctx,STREET,WATER,heightAt,materials:shared,paint,
-    far:{walls:material.farWalls,decks:material.farDecks,cell:spare},
+    far:{walls:material.farWalls,decks:material.farDecks,cell:spare,
+      // Scenery that arrives from a worker is cut as it arrives, as the
+      // rest is once the island is built.
+      cut:mesh => chunk(mesh,cutting)},
     build:message => shop.run(message,{priority:() => REACH.high*3}).then(({parcel}) => unpack(parcel)),
     collide:shapes => collide(shapes)}
   const models = new Map()
@@ -435,25 +447,20 @@ export async function island(ctx,progress) {
     return object
   }
 
-  const cores = typeof navigator === 'undefined' ? 2 : navigator.hardwareConcurrency || 2
-  // A phone (the low tier) builds with two workers, not three: each holds its
-  // own plan, far data and building heap, some 160 MB of the page's memory.
-  // It loads with one, and lets it go before the traffic is made; both
-  // start once play has begun (regrow below).
-  const workers = Math.max(1,Math.min(low ? 2 : 3,cores-1))
-  const shop = pool(workers,low ? 1 : workers)
-  const player = new T.Vector3(), ahead = new T.Vector3(), velocity = new T.Vector3()
-  const facing = new T.Vector3(0,0,-1), last = new T.Vector3(Infinity,0,0)
-  let lastT = 0
-
-  // The land, the water and the parks.
-  const base = shop.run({kind:'base',url:String(path(index.files.base))}).then(({parcel}) => {
+  shop ??= staff(low)
+  // The land, the water and the parks. The water waits for the grounds and
+  // the landmarks, one of which may bring its own harbour (sea), however
+  // soon the land comes.
+  let seaKnown
+  const seaFound = new Promise(resolve => { seaKnown = resolve })
+  const base = shop.run(ask.base()).then(async ({parcel}) => {
     const b = unpack(parcel)
-    mesh(b.ground,material.ground,'Island · land')
-    mesh(b.parks,material.ground,'Island · parks')
+    under(mesh(b.ground,material.ground,'Island · land'),'land')
+    under(mesh(b.parks,material.ground,'Island · parks'),'land')
+    await seaFound
     // A registry that brings its own harbour replaces the island's water.
     if (sea !== undefined) {
-      for (const item of sea) scene.add(place(item,'Island · harbour'))
+      for (const item of sea) scene.add(under(place(item,'Island · harbour'),'water'))
       return landMask(b.land,index.bounds)
     }
     const water = new T.PlaneGeometry(60000,60000,1,1).rotateX(-Math.PI/2)
@@ -462,10 +469,15 @@ export async function island(ctx,progress) {
     water.setAttribute('surface',new T.BufferAttribute(new Float32Array(n*3).map((_,k) => [8,0,1][k%3]),3))
     const plain = mesh(water,ctx.material({name:'Island water',side:T.FrontSide,aerial:air}),'Island · water',false)
     plain.position.set((index.bounds[0]+index.bounds[2])/2,WATER,(index.bounds[1]+index.bounds[3])/2)
+    under(plain,'water')
     plain.updateMatrix()
     plain.matrixWorldAutoUpdate = true
     return landMask(b.land,index.bounds)
   })
+  // Not started early: on a computer, the first plan's jobs now, beside
+  // the grounds and the landmarks; on a phone, which holds less, when the
+  // plan is made.
+  if (!soon && !low) askAhead(false)
   // Supplied grounds: always shown, their colliders always live.
   const still = [], beyond = []
   // undefined: the island's own water; else the items that replace it.
@@ -473,6 +485,7 @@ export async function island(ctx,progress) {
   const harbour = r => { if (r.sea !== undefined) sea = [...(sea ?? []),...[r.sea].flat().filter(Boolean)] }
   for (const [k,g] of grounds.entries()) {
     if (!low) await step(.1+.14*k/grounds.length)
+    else await opening()
     const r = g.build?.(api) ?? {}
     harbour(r)
     for (const item of r.items ?? []) scene.add(place(item,'Island ground · '+g.id))
@@ -491,6 +504,7 @@ export async function island(ctx,progress) {
   let start = null
   for (const [k,l] of landmarks.entries()) {
     if (!low) await step(.24+.1*k/landmarks.length)
+    else await opening()
     const r = l.build?.(api) ?? {}
     harbour(r)
     for (const rings of r.land ?? []) beyond.push(rings)
@@ -506,17 +520,18 @@ export async function island(ctx,progress) {
     standing.get(key).push(entry)
     if (r.start) start = r.start
   }
+  seaKnown()
   // On the phone tier, what is made the city's way (its Batch layout: the
   // parks, the bridges, the tram) holds its colours in bytes and its
   // surfaces in half floats, as the city's own does (render/pack.js).
   if (low) pack(ctx,{loose:true})
+  // The grounds' and landmarks' programs to the driver now, built while
+  // the tiles are (render/finish.js).
+  await ctx.warm?.()
 
   // The far outlines, by regions of eight by eight tiles: every region as
   // plain boxes at once, and those round the player in full outline as
   // they come within FAR_FULL. One worker keeps the far data.
-  const regions = [], regionRows = Math.ceil(grid.rows/8)
-  for (let i = grid.i0; i < grid.i0+grid.cols; i += 8) for (let j = grid.j0; j < grid.j0+grid.rows; j += 8)
-    regions.push({cells:[i,i+8,j,j+8],box:[i*TILE,j*TILE,(i+8)*TILE,(j+8)*TILE],simple:null,full:null,state:null})
   const regionOf = cells => regions.find(r => r.cells.every((v,k) => v === cells[k]))
   let regionsDone = 0, farBytes = 0, nearBytes = 0
   const towers = []
@@ -524,15 +539,24 @@ export async function island(ctx,progress) {
   // hide and let go. spans: where each tile's blocks lie in the two
   // indices (farCity.js); given, the indices are kept to be written again
   // as near tiles come and go (uncover).
+  // Each square of a far mesh as a ground of its own, where several runs
+  // can be drawn at once; without, the far tier is drawn whole.
+  const alone = c => runs.multi ? Array.from({length:c.length/SQUARE},(_,k) =>
+    ({sphere:Array.from(c.subarray(k*SQUARE+2,k*SQUARE+6)),members:[k]})) : null
   const farMesh = (r,name,spans = null) => {
     const m = mesh(r.walls ?? r.decks,r.walls ? material.farWalls : material.farDecks,name,false)
     if (!m) return null
     const parts = [{mesh:m,geometry:m.geometry,at:r.walls ? 1 : 3}]
+    // The boxes come sorted by square, and draw only those in view: each
+    // square its own ground, so the page that draws by reach does too.
+    const squares = r.walls ? r.wallCells : r.deckCells
+    if (squares) runs.attach(m,squares,null,alone(squares))
     if (r.walls && r.decks) {
       const d = new T.Mesh(r.decks,material.farDecks)
       d.name = name+' roofs'
       d.matrixAutoUpdate = d.matrixWorldAutoUpdate = false
       d.userData.dynamic = false
+      if (r.deckCells) runs.attach(d,r.deckCells,null,alone(r.deckCells))
       m.add(d)
       parts.push({mesh:d,geometry:r.decks,at:3})
     }
@@ -543,14 +567,16 @@ export async function island(ctx,progress) {
       const g = part.geometry
       if (!spans) { release(g); continue }
       part.all = g.index.array.slice()
+      // Each tile's box, while the vertices are still at hand: the tiles
+      // are drawn by those in view (uncover).
+      part.boxes = bounds(part.all,g.attributes.position.array,spans,part.at)
       g.index.setUsage(T.DynamicDrawUsage)
-      for (const a of Object.values(g.attributes)) a.onUpload(discard)
+      for (const a of Object.values(g.attributes)) bufferOf(a).onUpload(discard)
     }
     m.userData.spans = spans
     return m
   }
-  const farJob = {kind:'far',url:String(path(index.files.far)),grid,bands}
-  const far = shop.run({...farJob,regions:regions.map(r => r.cells),simple:true,towers:true},{pin:0,priority:() => -1,part:({parcel}) => {
+  const far = shop.run(ask.far(regions,true),{pin:0,priority:() => -1,part:({parcel}) => {
     const r = unpack(parcel)
     if (r.towers) {
       for (let k = 0; k < r.towers.length; k += 5) {
@@ -579,7 +605,8 @@ export async function island(ctx,progress) {
     region.written = (region.written ?? 0)+1
     const spans = region.full?.userData.spans, held = covered
     if (!spans) return
-    for (const {geometry,all,at} of region.full.userData.parts) {
+    for (const part of region.full.userData.parts) {
+      const {geometry,all,at} = part
       const index = geometry.index
       let n = 0
       for (let k = 0; k < spans.length; k += 5) {
@@ -589,12 +616,14 @@ export async function island(ctx,progress) {
         n += to-from
       }
       geometry.setDrawRange(0,n)
+      // Each tile written is a square of its own, drawn when in view.
+      const squares = written(spans,at,part.boxes,held,grid.cols)
+      runs.attach(part.mesh,squares,null,alone(squares))
       index.clearUpdateRanges()
       index.addUpdateRange(0,n)
       index.needsUpdate = true
     }
   }
-  const span = (r,p) => Math.hypot(Math.max(r.box[0]-p.x,0,p.x-r.box[2]),Math.max(r.box[1]-p.z,0,p.z-r.box[3]))
   // Regions near the player in full outline; let go again well past.
   function farPlan(p) {
     const near = low ? FAR_FULL.low : FAR_FULL.high
@@ -602,7 +631,7 @@ export async function island(ctx,progress) {
       const d = Math.min(span(region,p),span(region,ahead))
       if (d <= near && !region.state) {
         region.state = 'loading'
-        shop.run({...farJob,regions:[region.cells]},{pin:0,priority:() => REACH.high+span(region,player),part:({parcel}) => {
+        shop.run(ask.far([region]),{pin:0,priority:() => REACH.high+span(region,player),part:({parcel}) => {
           const r = unpack(parcel)
           if (region.state !== 'loading' || !(r.walls || r.decks)) return
           // The indices stay: they are written again as near tiles come and go.
@@ -637,24 +666,13 @@ export async function island(ctx,progress) {
   for (const c of still) admit(fixed,c)
   collide = shapes => { for (let k = 0; k+6 < shapes.length; k += 7) admit(fixed,shapes.subarray(k,k+7)); version++ }
   for (const shapes of held.splice(0)) collide(shapes)
-  const distance = (i,j,p) => {
-    const x0 = i*TILE, z0 = j*TILE
-    const dx = Math.max(x0-p.x,0,p.x-x0-TILE), dz = Math.max(z0-p.z,0,p.z-z0-TILE)
-    return Math.hypot(dx,dz)
-  }
-  // Nearest first, counting the way ahead; behind the camera last.
-  function rank(i,j) {
-    const d = Math.min(distance(i,j,player),distance(i,j,ahead)*.8)
-    const dx = (i+.5)*TILE-player.x, dz = (j+.5)*TILE-player.z
-    return d+(d > 150 && dx*facing.x+dz*facing.z < 0 ? BEHIND : 0)
-  }
   // A tile's build is asked again once if it fails; failing again, the
   // tile stays drawn by the far tier and takes the far tier's boxes for
   // its buildings as its colliders (perf/sure.js), until it is let go.
   const keep = sure({
-    build:tile => shop.run({kind:'tile',url:String(path(entries.get(tile.key)[2])),bands,base:String(path(index.files.base)),low,detail:'base'},
+    build:tile => shop.run(ask.tile(entries.get(tile.key)),
       {priority:() => rank(tile.i,tile.j)}),
-    boxes:tile => shop.run({kind:'solid',url:farJob.url,grid,bands,i:tile.i,j:tile.j},{priority:() => rank(tile.i,tile.j)})
+    boxes:tile => shop.run(ask.solid(tile.i,tile.j),{priority:() => rank(tile.i,tile.j)})
       .then(({parcel}) => unpack(parcel).shapes),
     live:tile => tiles.get(tile.key) === tile,
     arrived(tile,data) {
@@ -722,8 +740,8 @@ export async function island(ctx,progress) {
     }
     if (part) { flush(); yield 'sent' }
   }
-  // A layer's meshes, hidden: one, or one a ground square where the worker
-  // sorted it into squares (perf/chunks.js), all on the layer's buffers.
+  // A layer's mesh, hidden, in a list. Where the worker sorted the layer
+  // into squares (perf/chunks.js) it draws only those in reach and view.
   function layerMeshes(l,name) {
     const g = l.geometry
     if (!g) return []
@@ -731,27 +749,50 @@ export async function island(ctx,progress) {
     const mat = extra[l.name] ?? detailFor(reach)
     // A named layer's material never ends short of what a layer asks.
     const end = ends.get(mat)
-    if (end && Number.isFinite(reach) && reach > end.z) end.z = reach
+    if (end && Number.isFinite(reach) && reach > end.z) {
+      end.z = reach
+      // The squares the material had ended before are looked at again.
+      shownFrom.x = Infinity
+    }
     release(g)
-    const add = (geometry,at) => {
-      const m = mesh(geometry,mat,name,l.shadow ?? false)
-      m.userData.bytes = out.length ? 0 : bytes
-      m.userData.reach = reach
-      m.userData.fades = !!end
-      if (at) m.userData.at = at
-      m.visible = false
-      out.push(m)
-    }
+    const m = mesh(g,mat,name,l.shadow ?? false)
+    m.userData.bytes = bytes
+    m.userData.reach = reach
+    m.userData.fades = !!end
+    m.visible = false
+    // A layer sorted into squares draws those within reach (within()) and
+    // in view.
     const c = l.cells
-    if (!c) add(g,null)
-    else for (let k = 0; k < c.length; k += SQUARE) {
-      const square = new T.BufferGeometry()
-      square.setIndex(g.index)
-      for (const [n,a] of Object.entries(g.attributes)) square.setAttribute(n,a)
-      square.setDrawRange(c[k],c[k+1])
-      square.boundingSphere = new T.Sphere(new T.Vector3(c[k+2],c[k+3],c[k+4]),c[k+5])
-      add(square,[c[k+6],c[k+7],c[k+8],c[k+9]])
+    if (c) {
+      // The view's test of the whole layer, before its sources are let go.
+      if (!g.boundingSphere) {
+        const all = new T.Sphere(), one = new T.Sphere()
+        for (let k = 0; k < c.length; k += SQUARE) all.union(one.set(one.center.set(c[k+2],c[k+3],c[k+4]),c[k+5]))
+        g.boundingSphere = all
+      }
+      const on = m.userData.on = new Uint8Array(c.length/SQUARE).fill(1)
+      m.userData.squares = c
+      m.userData.end = end ?? null
+      // The ground the layer is judged in reach by, as when each square of
+      // that side was a mesh of its own: the squares in each, and the
+      // ground of all their triangles.
+      const judge = l.judge ?? 0
+      if (judge) {
+        const groups = new Map()
+        for (let k = 0, i = 0; i < c.length; k++, i += SQUARE) {
+          const key = Math.floor(c[i+10]*SIDE/judge)+','+Math.floor(c[i+11]*SIDE/judge)
+          let g = groups.get(key)
+          if (!g) groups.set(key,g = {ground:[Infinity,Infinity,-Infinity,-Infinity],members:[],all:new T.Sphere()})
+          g.ground = [Math.min(g.ground[0],c[i+6]),Math.min(g.ground[1],c[i+7]),Math.max(g.ground[2],c[i+8]),Math.max(g.ground[3],c[i+9])]
+          g.members.push(k)
+          g.all.union(new T.Sphere(new T.Vector3(c[i+2],c[i+3],c[i+4]),c[i+5]))
+        }
+        m.userData.judge = judge
+        m.userData.groups = [...groups.values()].map(({ground,members,all}) => ({ground,members,sphere:[...all.center.toArray(),all.radius]}))
+      }
+      runs.attach(m,c,on,m.userData.groups ?? null)
     }
+    out.push(m)
     return out
   }
   // Whether a tile's mesh is within its reach of p: by the tile's distance
@@ -760,11 +801,28 @@ export async function island(ctx,progress) {
   // distance the player moves between two looks are to spare, so a mesh
   // is on before its first pixel shows.
   const within = (m,d,p) => {
-    const at = m.userData.at
-    const reach = (m.userData.reach ?? Infinity)+(m.userData.fades ? FADE+RESHOW : at ? RESHOW : 0)
+    const c = m.userData.squares, groups = m.userData.groups
+    const reach = (m.userData.reach ?? Infinity)+(m.userData.fades ? FADE+RESHOW : groups ? RESHOW : 0)
     if (d > reach) return false
-    return !at || Math.hypot(Math.max(at[0]-p.x,0,p.x-at[2]),Math.max(at[1]-p.z,0,p.z-at[3])) <= reach
+    if (!c) return true
+    const on = m.userData.on
+    // In reach by the tile as a whole, or by the ground it is judged by.
+    if (!groups) on.fill(1)
+    else for (const {ground:g,members} of groups) {
+      const near = away(p,g[0],g[1],g[2],g[3]) <= reach ? 1 : 0
+      for (const k of members) on[k] = near
+    }
+    // A fading layer leaves out each square whose ground lies wholly past
+    // where its material has ended: no pixel of it would show.
+    const end = runs.mode === 'view' ? m.userData.end : null
+    if (end) {
+      const limit = end.z+FADE+RESHOW
+      for (let k = 0, i = 0; i < c.length; k++, i += SQUARE) if (on[k] && away(p,c[i+6],c[i+7],c[i+8],c[i+9]) > limit) on[k] = 0
+    }
+    return on.includes(1)
   }
+  // How far p is from the ground x0 z0 x1 z1, across the ground.
+  const away = (p,x0,z0,x1,z1) => Math.hypot(Math.max(x0-p.x,0,p.x-x1),Math.max(z0-p.z,0,p.z-z1))
   // Which layers and squares are on, looked at again every RESHOW metres.
   const shownFrom = new T.Vector3(Infinity,0,0)
   function reshow(p) {
@@ -804,6 +862,7 @@ export async function island(ctx,progress) {
       const shade = m === unseen
       const made = mesh(g,m,'Island '+tile.key+' · '+name,!shade)
       made.userData.bytes = bytes
+      if (!shade && r.trimCells) runs.attach(made,r.trimCells)
       if (shade) made.userData.shade = true
       made.visible = false
       tile.meshes.push(made)
@@ -952,7 +1011,7 @@ export async function island(ctx,progress) {
   // before the finest.
   function requestExtra(tile,name) {
     const job = tile.extra[name] = {name,state:'loading',meshes:[],parts:[],url:String(path(entries.get(tile.key)[2]))}
-    shop.run({kind:'tile',url:job.url,bands,base:String(path(index.files.base)),low,detail:name},
+    shop.run(ask.tile(entries.get(tile.key),name),
       {priority:() => rank(tile.i,tile.j)+REACH.high+LINGER+(name === 'fine' ? 200 : 0)}).then(data => {
       // A result for a tile that has left, or let these layers go, is dropped.
       if (tiles.get(tile.key) !== tile || tile.extra[name] !== job) return
@@ -1304,6 +1363,7 @@ export async function island(ctx,progress) {
   // Start on the tallest roof at the origin.
   player.set(0,0,0)
   plan(player)
+  shop.forget()
   const total = tiles.size
   while (tiles.size && [...tiles.values()].some(t => !settled(t))) {
     await new Promise(resolve => setTimeout(resolve,16))
@@ -1329,6 +1389,7 @@ export async function island(ctx,progress) {
     scene.add(warm)
   }
   if (!low) ctx.prime?.()
+  else await ctx.warm?.()
   scene.remove(warm)
   await far
   const streets = await planning
@@ -1349,6 +1410,7 @@ export async function island(ctx,progress) {
   islandTraffic(ctx,streets)
   await progress?.(.78)
   islandPeople(ctx,streets)
+  await ctx.warm?.()
   await progress?.(.81)
   // The regions round the start in full outline before the first frame.
   const outlining = regions.filter(r => r.state === 'loading').length
@@ -1435,7 +1497,11 @@ export async function island(ctx,progress) {
   // square to be worth its draw: a wide view takes in half of them. The
   // streamed tiers have their own pieces.
   if (low) pack(ctx,{loose:true})
-  chunk(scene,{margin:60,free:true,each:low ? 0 : CHUNK.each,only:o => !/^Island (far|near|props|-?\d)/.test(o.name)})
+  chunk(scene,cutting)
+  // A landmark goes first while the viewer stands at it (perf/order.js):
+  // worked out here, cut as it will be drawn and with its vertices at hand.
+  const landmarksFirst = foremost([...standing.values()].flat().map(l => l.near))
+  ctx.tick((t,dt,camera) => { if (camera) landmarksFirst(camera.position) })
   // A development view of the collision, only with ?hits=1 in the address.
   if (/[?&]hits=1(&|$)/.test(location.search)) {
     const statics = ctx.shapes.map((s,k) => prepare({},s,k,false))
@@ -1451,8 +1517,15 @@ export async function island(ctx,progress) {
   // city's are (render/release.js); its meshes keep their own release.
   if (low) letGo(ctx,scene,{meshes:false})
   // And the vertex arrays of what is only drawn (render/trickle.js).
-  if (low) shed(scene)
-  if (low) await trickle(ctx,TRICKLE,f => step(.92+.08*f))
+  if (low) shed(scene,{pads:ctx.pads})
+  if (low) {
+    await ctx.step('sent 25')
+    const was = ctx.phase?.('uploads')
+    const quarter = byQuarter(ctx.step)
+    await trickle(ctx,BATCH,async f => { await quarter(f); await step(.92+.08*f) })
+    ctx.phase?.(was)
+  }
   await progress?.(1)
+  await ctx.step('baked')
   ctx.finish()
 }

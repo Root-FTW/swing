@@ -143,7 +143,7 @@ test('a tile brings its massing alone to cast the wide shadows',async () => {
 })
 
 test('a mesh kilometres wide is cut into squares that draw the same triangles',async () => {
-  const {split,spread,chunk} = await import('../src/island/perf/chunks.js')
+  const {split,spread,chunk,SQUARE} = await import('../src/island/perf/chunks.js')
   const {BufferGeometry,BufferAttribute,Float16BufferAttribute,Mesh,MeshBasicMaterial,Group} = await import('three')
   // Four quads, 3 km apart along x, sharing nothing.
   const p = [], c = [], h = [], idx = []
@@ -184,6 +184,46 @@ test('a mesh kilometres wide is cut into squares that draw the same triangles',a
   assert.equal(mesh.material.visible,false)
   assert.ok(mesh.children.every(m => m.name === 'Shores' && m.frustumCulled))
   assert.equal(chunk(root,{size:2500,triangles:8}),0)
+  // Where several runs are drawn at once: not cut but sorted by square, one
+  // run each, each its own ground; the squares it came with, where it did.
+  const attached = []
+  const runs = {multi:true,attach:(o,c,on,groups) => attached.push([o,c,groups])}
+  const sorted = new Mesh(g.clone(),new MeshBasicMaterial())
+  assert.equal(chunk(new Group().add(sorted),{triangles:8,margin:60,runs}),4)
+  assert.equal(sorted.children.length,0)
+  assert.equal(sorted.frustumCulled,false)
+  assert.equal(attached.length,1)
+  const [o,squares,groups] = attached[0]
+  assert.equal(o,sorted)
+  assert.equal(squares.length,4*SQUARE)
+  assert.ok(squares[5] > 60 && squares[5] < 70,'the margin on its radius')
+  assert.deepEqual(groups.map(r => r.members),[[0],[1],[2],[3]])
+  const given = new Mesh(g.clone(),new MeshBasicMaterial())
+  given.userData.sorted = new Float32Array(2*SQUARE).fill(1)
+  chunk(given,{triangles:8,runs})
+  assert.equal(attached[1][1].length,2*SQUARE)
+  assert.equal(given.userData.sorted,undefined)
+  // A mesh with a hook of its own, or not where its vertices are, is cut.
+  const hooked = new Mesh(g.clone(),new MeshBasicMaterial())
+  hooked.onBeforeRender = () => {}
+  assert.equal(chunk(hooked,{size:2500,triangles:8,runs}),4)
+  const moved = new Mesh(g.clone(),new MeshBasicMaterial())
+  moved.position.x = 5
+  moved.updateMatrix()
+  assert.equal(chunk(moved,{size:2500,triangles:8,runs}),4)
+  assert.equal(attached.length,2)
+  // A mesh whose index its owner keeps, to write again as the view turns
+  // (render/keep.js), is cut as before: neither sorted nor let go, so a
+  // rewrite after its first draw finds its array.
+  const {keep} = await import('../src/render/keep.js')
+  const watched = new Mesh(g.clone(),new MeshBasicMaterial()), index = watched.geometry.index, order = index.array.slice()
+  keep(index)
+  assert.equal(chunk(new Group().add(watched),{size:2500,triangles:8,free:true,runs}),4)
+  assert.equal(attached.length,2)
+  index.onUploadCallback()
+  assert.deepEqual(index.array,order)
+  // Without several runs at once, cut as before.
+  assert.equal(chunk(new Mesh(g.clone(),new MeshBasicMaterial()),{size:2500,triangles:8,runs:{multi:false}}),4)
   // A geometry that is written again while the game runs stays whole.
   const live = new Mesh(parts[0].clone(),new MeshBasicMaterial())
   live.geometry.setAttribute('position',new BufferAttribute(new Float32Array([0,0,0,1,0,0,1,1,0,9000,0,0,9001,0,0,9001,1,0]),3))
@@ -192,6 +232,12 @@ test('a mesh kilometres wide is cut into squares that draw the same triangles',a
   assert.equal(split(live.geometry,2500).length,2)
   live.geometry.index.setUsage(35048)
   assert.equal(chunk(live,{size:2500,triangles:2}),0)
+  // A mesh drawn by its squares in view (perf/runs.js) is cut already.
+  live.geometry.index.setUsage(35044)
+  live.userData.runs = true
+  assert.equal(chunk(live,{size:2500,triangles:2}),0)
+  delete live.userData.runs
+  assert.equal(chunk(live,{size:2500,triangles:2}),2)
 })
 
 test('the tiles\' small meshes are drawn as one and close up when tiles leave',async () => {
@@ -256,7 +302,7 @@ test('the tiles\' small meshes are drawn as one and close up when tiles leave',a
 })
 
 test('a close layer is sorted into ground squares that together draw every triangle',async () => {
-  const {cells,cellFor,SQUARE} = await import('../src/island/perf/chunks.js')
+  const {cells,cellFor,CELL,SQUARE} = await import('../src/island/perf/chunks.js')
   const {BufferGeometry,BufferAttribute} = await import('three')
   // Quads scattered over a 256 m tile, up to 60 m high.
   const n = 900, position = new Float32Array(12*n), index = new Uint16Array(6*n)
@@ -273,7 +319,7 @@ test('a close layer is sorted into ground squares that together draw every trian
   const before = Array.from(index)
   const triangles = a => { const out = []; for (let t = 0; t < a.length; t += 3) out.push(a[t]+','+a[t+1]+','+a[t+2]); return out.sort() }
   const c = cells(g,64)
-  assert.equal(SQUARE,10)
+  assert.equal(SQUARE,12)
   assert.equal(c.length/SQUARE,16,'a quarter of a tile a square')
   // The runs follow one another and cover the index; the triangles are the same, in another order.
   let at = 0
@@ -293,15 +339,31 @@ test('a close layer is sorted into ground squares that together draw every trian
   }
   assert.equal(at,index.length)
   assert.deepEqual(triangles(index),triangles(before))
-  // Small layers, and layers seen from afar, stay whole.
+  // Small layers stay whole.
   assert.equal(cells(g,64,5000),null)
   assert.equal(cells(g,0),null)
   assert.equal(cells(g,1000),null)
+  assert.equal(CELL,64)
+  // Each square knows its column and row, and its ground lies about them.
+  for (let k = 0; k < c.length; k += SQUARE) {
+    const [column,row] = [c[k+10],c[k+11]]
+    assert.ok(Math.abs((c[k+6]+c[k+8])/2-(column+.5)*64) < 36 && Math.abs((c[k+7]+c[k+9])/2-(row+.5)*64) < 36)
+  }
+  // The ground a layer is judged in reach by, as before.
   assert.deepEqual([50,90,160,190,300,480,700,Infinity].map(r => cellFor(r)),[64,64,128,128,128,0,0,0])
-  // A square is a draw: the farther a layer is seen from, the heavier it must be to be cut.
   assert.deepEqual([200e3,140e3,139e3,6e3,5e3].map(n => cellFor(90,n)),[64,64,128,128,0])
   assert.deepEqual([200e3,20e3,19e3].map(n => cellFor(190,n)),[128,128,0])
   assert.deepEqual([200e3,50e3,49e3].map(n => cellFor(300,n)),[128,128,0])
+  // Squares in nested blocks: the squares of each aligned two by two block,
+  // and of each four by four, follow one another.
+  for (const side of [2,4]) {
+    const blocks = []
+    for (let k = 0; k < c.length; k += SQUARE) {
+      const b = Math.floor(c[k+10]/side)+','+Math.floor(c[k+11]/side)
+      if (blocks.at(-1) !== b) blocks.push(b)
+    }
+    assert.equal(new Set(blocks).size,blocks.length,'blocks of '+side)
+  }
 })
 
 test('a tile part comes with its close layers in squares, and the same triangles',async () => {
@@ -490,4 +552,28 @@ test('a tile whose build is rejected is asked again once, and failing again ends
   keep.failed(spoiled,new Error('bad parcel'))
   await settle()
   assert.equal(spoiled.state,'solid')
+})
+
+test('scenery sorted by its squares keeps its bounds once its arrays have gone to the card',async () => {
+  // The shadow bake asks for them after that.
+  const {BufferGeometry,BufferAttribute,Mesh,MeshBasicMaterial} = await import('three')
+  const {chunk,cells,FAR} = await import('../src/island/perf/chunks.js')
+  const p = []
+  for (const x of [0,3000,6000]) p.push(x,0,0,x+10,0,0,x,0,10)
+  const plain = new BufferGeometry()
+  plain.setAttribute('position',new BufferAttribute(new Float32Array(p),3))
+  plain.setIndex([0,1,2,3,4,5,6,7,8])
+  plain.computeBoundingSphere()
+  const {center,radius} = plain.boundingSphere
+  // Sorted here, or come sorted from a worker, with its bounds or without.
+  for (const given of [false,true]) for (const sorted of [false,true]) {
+    const g = plain.clone(), mesh = new Mesh(g,new MeshBasicMaterial())
+    if (!given) g.boundingSphere = null
+    if (sorted) mesh.userData.sorted = cells(g,FAR,0)
+    assert.equal(chunk(mesh,{triangles:1,margin:60,free:true,runs:{multi:true,attach() {}}}),3)
+    for (const a of [g.index,g.attributes.position]) { a.onUploadCallback(); assert.equal(a.array,null) }
+    // With the metres its material may move a vertex by, as a square has.
+    assert.ok(g.boundingSphere,'given '+given+', sorted '+sorted)
+    assert.ok(g.boundingSphere.center.distanceTo(center) < 1e-3 && Math.abs(g.boundingSphere.radius-radius-60) < 1e-3)
+  }
 })

@@ -3,11 +3,13 @@
 // back in the same parcels the district workers use, its arrays moved
 // rather than copied.
 import {packer} from '../world/parcel.js'
+import {pad} from '../render/pad.js'
 import {decodeTile,decodeFar,decodeBase,TILE} from './format.js'
 import {buildTile,buildBase} from './build.js'
 import {wallFeet} from './far.js'
 import {buildFarCity} from './farCity.js'
 import {farSolids} from './perf/solid.js'
+import {cells,FAR} from './perf/chunks.js'
 import {heightAt} from './scale.js'
 import {dressers} from './dress/index.js'
 import {landmarks} from './landmarks/index.js'
@@ -88,13 +90,25 @@ self.onmessage = async ({data}) => {
       // same blocks (the roadway is laid only with the base).
       const result = buildTile(tile,data.bands,{parks:data.detail === 'fine' ? [] : await parksNear(data.base,tile.i,tile.j),low:!!data.low,detail:data.detail,
         plan:await planOf(data.base),water:data.detail === 'mid' || data.detail === 'fine' ? null : (await shoreOf(data.base))?.near(tile.i,tile.j) ?? null})
+      // The walls, roofs and roadway join one buffer for all tiles on the
+      // page (perf/merged.js), which is written as they come: left as they are.
+      if (data.pads) {
+        const done = new Map()
+        for (const g of [result.solid,result.shade,...(result.layers ?? []).map(l => l.geometry)]) pad(g,done)
+      }
       send(id,result,{ms:performance.now()-began,fetch:fetched-began})
     } else if (kind === 'far') {
       far ??= decodeFar(await bytes(data.url))
       if (data.towers) send(id,{towers:towers(far)},{part:true})
       // Walls no eye can reach are left out: found once for the island.
       feet ??= wallFeet(far,suppressor())
-      for (const region of data.regions) send(id,{region,...buildFarCity(far,data.grid,data.bands,region,feet,!!data.simple)},{part:true})
+      for (const region of data.regions) {
+        const r = buildFarCity(far,data.grid,data.bands,region,feet,!!data.simple)
+        // The boxes' indices, which are never written again, in squares.
+        if (data.simple) Object.assign(r,squared(r))
+        if (data.pads) { pad(r.walls); pad(r.decks) }
+        send(id,{region,...r},{part:true})
+      }
       self.postMessage({id,done:true,ms:performance.now()-began})
     } else if (kind === 'solid') {
       // A tile that could not be built: the far tier's boxes for its buildings.
@@ -103,7 +117,9 @@ self.onmessage = async ({data}) => {
     } else if (kind === 'shores') {
       // The buildings across the rivers, loaded only by the worker that builds them.
       const [{shoreBlocks},{buildFarBlocks}] = await Promise.all([import('./water/shores.js'),import('./farCity.js')])
-      send(id,buildFarBlocks(shoreBlocks(),{cell:data.cell,solid:true}),{ms:performance.now()-began})
+      // Sorted by square here, so the page need not (perf/chunks.js, chunk).
+      const r = buildFarBlocks(shoreBlocks(),{cell:data.cell,solid:true})
+      send(id,{...r,...squared(r)},{ms:performance.now()-began})
     } else if (kind === 'base') {
       const shapes = decodeBase(await bytes(data.url))
       // Holes the registries cut in the land, wound against its outline.
@@ -115,5 +131,14 @@ self.onmessage = async ({data}) => {
   } catch (error) {
     self.postMessage({id,error:String(error?.stack || error)})
   }
+}
+// The far tier's walls and roofs sorted by square, each its own run
+// (perf/runs.js): wallCells and deckCells, or nothing where one would not pay.
+function squared({walls,decks}) {
+  const out = {}
+  const w = walls && cells(walls,FAR), d = decks && cells(decks,FAR)
+  if (w) out.wallCells = w
+  if (d) out.deckCells = d
+  return out
 }
 self.postMessage({ready:true})

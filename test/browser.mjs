@@ -483,7 +483,8 @@ async function visit(touch){
     assert.equal(await page.locator('#dawn-percent').textContent(),'100%')
     assert.equal(await page.locator('#dawn').getAttribute('data-type'),'ready')
     assert.equal(await page.locator('#poster,#open-full').count(),0,'Poster or full-game link shown outside a frame')
-    assert.equal(await page.locator('a[href],img,.mark,.watermark,svg.logo,.credit,#made-with,#dawn-made').count(),0)
+    assert.equal(await page.locator('#dawn-percent + #dawn-stage[role="status"]').count(),1)
+    assert.equal(await page.locator('a[href],img,.mark,.watermark,svg.logo,.credit,.renderboy,.discord,#made-with,#dawn-made').count(),0)
     assert.doesNotMatch(await page.locator('body').innerText(),/\bundefined\b|\bNaN\b/)
     await page.locator('.ink-controls.'+(touch?'touch':'keys')).waitFor()
     const script=assets.find(p=>p.endsWith('.js')&&front.includes(p))
@@ -527,6 +528,13 @@ async function desktop(page,responses){
   assert(await page.locator('.play .pause').isHidden())
   await press('h')
   assert(await page.locator('.play .pause').isVisible())
+  // Pause and Music are seen on a desktop too, and M is Music's key.
+  for(const q of ['.play .pause','.play .music'])
+    assert(await page.locator(q).evaluate(e=>+getComputedStyle(e).opacity)>.5,q+' cannot be seen')
+  for(const on of ['false','true']){
+    await press('m')
+    await page.waitForFunction(on=>document.querySelector('.play .music').getAttribute('aria-pressed')===on,on)
+  }
   // Sound and music are on by default and start with the first key.
   await page.waitForFunction(()=>qa.audible())
   assert.deepEqual(responses.map(pathOf).filter(p=>p.endsWith('.mp3')).sort(),
@@ -594,8 +602,16 @@ async function desktop(page,responses){
   await page.waitForFunction(()=>document.querySelector('dialog article.panel').hidden)
   assert(await page.evaluate(()=>document.activeElement?.classList.contains('entry')),'Back should return to the Character entry')
   await city.waitFor()
-  // A touch screen's own switches are not offered to the keyboard.
-  for(const name of ['toggleAssist','toggleHaptics'])assert(await option(page,name).isHidden(),name+' shown for the keyboard')
+  // A touch screen's own switch is not offered to the keyboard.
+  assert(await option(page,'toggleHaptics').isHidden(),'toggleHaptics shown for the keyboard')
+  // The camera assist is, off until it is turned on, and the browser keeps it.
+  await pressed(page,'toggleAssist',false)
+  await option(page,'toggleAssist').click()
+  await pressed(page,'toggleAssist',true)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('swing-assist')),'on')
+  await option(page,'toggleAssist').click()
+  await pressed(page,'toggleAssist',false)
+  assert.equal(await page.evaluate(()=>localStorage.getItem('swing-assist')),'off')
   // Sunset has no key: the menu's switch turns it.
   await pressed(page,'toggleNight',false)
   await option(page,'toggleNight').click()
@@ -701,7 +717,7 @@ async function mobile(page){
     return {x:Math.round(rect.x+rect.width/2),y:Math.round(rect.y+rect.height/2),id}
   }
   const buttons=()=>Promise.all(['.stick','[data-hold="grip"]','[data-hold="jump"]',
-    '[data-hold="dive"]','.pause'].map((selector,i)=>pad(selector,i+1)))
+    '[data-hold="dive"]','.pause','.music'].map((selector,i)=>pad(selector,i+1)))
   const [stick,grip,jump,dive]=await buttons()
   const active=await eye(page)
   const forward={...stick,y:stick.y-60}
@@ -719,8 +735,8 @@ async function mobile(page){
   await page.waitForFunction(()=>qa.audible())
   await page.locator('.pause').tap()
   await page.locator('dialog[open] .settings').waitFor()
-  // A thumb's own switches show for touch: the camera assist always, and
-  // vibration where the device has it.
+  // The camera assist shows on every device, and vibration on a touch
+  // screen where the device has it.
   assert(await option(page,'toggleAssist').isVisible())
   assert.equal(await option(page,'toggleHaptics').isVisible(),await page.evaluate(()=>typeof navigator.vibrate==='function'))
   // A phone's screen needs no Fullscreen switch.
@@ -751,8 +767,9 @@ async function mobile(page){
   await page.setViewportSize({width:844,height:390})
   await screen(page,'landscape')
   await buttons()
-  // Pause is the one button in the corner: Restart in its menu puts the player on the tower.
-  assert.equal(await page.locator('.play>button').count(),1,'Pause should be the only button over the play')
+  // Pause and Music are the buttons in the corner: Restart in Pause's menu puts the player on the tower.
+  assert.equal(await page.locator('.play>button').count(),0)
+  assert.equal(await page.locator('.play .corner button').count(),2,'Pause and Music should be the only buttons over the play')
   await page.locator('.pause').tap()
   await option(page,'reset').tap()
   await page.waitForFunction(()=>!document.querySelector('dialog').open&&qa.eye[1]>459)

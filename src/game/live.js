@@ -90,11 +90,12 @@ const style = `
   --top:env(safe-area-inset-top,0px);
   --right:env(safe-area-inset-right,0px);
   position:fixed;
-  /* Down the right edge: the city on top, this count under it and the pause
-     button under both (controls.css), lowest and so nearest a thumb. */
+  /* One row at the top right: this count, then the pills (below), whose
+     width citySwitch keeps in --pills, then Music and Pause, on
+     every device. */
   z-index:3;
-  top:calc(var(--top) + 58px);
-  right:calc(var(--right) + 14px);
+  top:calc(var(--top) + 12px);
+  right:calc(var(--right) + 20px + var(--pills,120px));
   display:flex;
   align-items:center;
   justify-content:flex-end;
@@ -162,15 +163,13 @@ const style = `
   transition:max-width .6s ease,margin-left .6s ease,opacity .45s ease;
 }
 .ink-live.folded .word {max-width:0!important;margin-left:0;opacity:0}
-/* A wide window has the room for one row: the count goes left of the pills,
-   whose width citySwitch keeps in --pills. A narrower one would run it into
-   the race clock. */
-@media (min-width:1200px) {
-  body:has(.ink-city.on):not(:has(.ink-controls.touch)):not(:has(>#open-full)) .ink-live {
-    top:calc(var(--top) + 12px);
-    right:calc(var(--right) + 20px + var(--pills,290px));
-  }
+/* On a phone it is the dot and the number from the start. */
+@media (max-width:699px) {
+  body:not(:has(>#open-full)) .ink-live .word {display:none}
 }
+/* Music and Pause end the row as round pills (below). */
+body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 98px + var(--pills,120px))}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 96px + var(--pills,120px))}
 /* A touch screen: a little smaller. The button is 44px tall for a thumb;
    the pill sits in it. */
 body:has(.ink-controls.touch) .ink-live {font-size:15px}
@@ -184,37 +183,33 @@ body:has(>#open-full) .ink-live .chip {padding:7px 11px 7px 10px}
 @media (max-width:419px) {
   body:has(>#open-full) .ink-live {top:calc(var(--top) + 49px);right:calc(var(--right) + 48px)}
 }
-/* A narrow screen: the race clock and its notes (routes/hud.js) reach over to
+/* A narrow frame: the race clock and its notes (routes/hud.js) reach over to
    the pill, which gives way to them during a run. */
-@media (max-width:350px) {
-  body:has(.ink-controls.touch):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
-}
-@media (max-width:360px) {
-  body:not(:has(.ink-controls.touch)):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
-}
 @media (max-width:384px) {
   body:has(>#open-full):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
 }
 /* The X card's own size is too short for a pill under the pause button: the
    jump button is there. It goes left of the pause button on the top row,
-   which is clear before a run, and gives way to the race clock during one. */
+   which is clear before a run, and gives way to the race clock during one,
+   and to the title card while it shows. */
 @media (max-width:419px) and (max-height:300px) {
   body:has(>#open-full) .ink-live {top:calc(var(--top) + 6px);right:calc(var(--right) + 94px)}
-  body:has(>#open-full):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
+  body:has(>#open-full):has(.ink-route .watch:not([hidden])) .ink-live,
+  body:has(>#open-full):has(.ink-route .hint:not([hidden])) .ink-live {opacity:0;visibility:hidden}
 }
 /* A short frame (a phone on its side) has the jump button high on the right:
-   the pill goes beside the pause button, to its left. */
+   the pill goes beside Pause and Music, to their left. */
 @media (max-height:575px) and (min-width:420px) {
-  body:has(>#open-full) .ink-live {top:calc(var(--top) + 51px);right:calc(var(--right) + 66px)}
+  body:has(>#open-full) .ink-live {top:calc(var(--top) + 51px);right:calc(var(--right) + 118px)}
 }
 @media (prefers-reduced-motion:reduce) {
   .ink-live,.ink-live.on,.ink-live .word,.ink-live .n b {transition:none}
   .ink-live .dot {animation:none}
 }
 
-/* The course list: a pill at the top of the right edge, over the count and
-   the pause button, with the course raced now, the city's name on its own
-   course, and on a desktop Make a course to its left. It opens to every course: each
+/* The course list: a pill at the top of the right edge, right of the count
+   and over the pause button, with the course raced now, the city's name on its own
+   course. It opens to every course: each
    city's own, then the community's (courses/pick.js). Not in a frame: the
    full game has it. */
 .ink-city {
@@ -268,11 +263,10 @@ body:has(>#open-full) .ink-live .chip {padding:7px 11px 7px 10px}
   transition:background .15s;
 }
 .ink-city .chip svg {width:11px;height:8px;fill:#ffbd75;transition:transform .2s}
-.ink-city .toggle .name {max-width:min(240px,calc(100vw - 190px));overflow:hidden;text-overflow:ellipsis}
+.ink-city .toggle .name {max-width:min(240px,calc(100vw - 238px));overflow:hidden;text-overflow:ellipsis}
 .ink-city .toggle[aria-expanded="true"] .chip svg {transform:rotate(180deg)}
-.ink-city :is(.toggle,.make):focus-visible .chip {outline:2px solid #ef6161;outline-offset:3px}
-@media (hover:hover) {.ink-city :is(.toggle,.make):hover .chip {background:rgba(21,19,42,.9)}}
-.ink-city .make .chip {padding:8px 13px}
+.ink-city .toggle:focus-visible .chip {outline:2px solid #ef6161;outline-offset:3px}
+@media (hover:hover) {.ink-city .toggle:hover .chip {background:rgba(21,19,42,.9)}}
 /* The list hangs under the pills, out of their row, styled here with them,
    before its rows arrive: no pill moves as it opens. */
 .ink-city .courses {
@@ -322,28 +316,71 @@ body:has(>#open-full) .ink-live .chip {padding:7px 11px 7px 10px}
 .ink-city .courses .note {margin:6px 10px 8px;color:#e8dccb;font-size:14px}
 .ink-city .courses .act {justify-content:center;width:calc(100% - 10px);margin:2px 5px 6px;padding:0 12px;border-radius:9px;
   background:rgba(255,243,220,.12);font:italic 800 16px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase}
+/* Music and Pause end the row, as pills of the same make and
+   height, round: on a desktop 33px each and 6px apart, in the corner. */
+body:not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 92px)}
+body:not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 316px))}
+body:not(:has(>#open-full)) .ink-controls:not(.touch) .play .corner {top:calc(var(--top) + 17.5px)}
+.ink-controls:not(.touch) .play .corner button {
+  width:33px;
+  height:33px;
+  opacity:1;
+  color:#fff3dc;
+  border-radius:50%;
+  background:rgba(21,19,42,.72);
+  box-shadow:0 2px 10px rgba(0,0,0,.25);
+  transition:background .15s;
+}
+.ink-controls:not(.touch) .play .corner .rim {display:none}
+@media (hover:hover) {.ink-controls:not(.touch) .play .corner button:hover {background:rgba(21,19,42,.9)}}
 body:has(.ink-controls.touch) .ink-city {font-size:15px}
 body:has(.ink-controls.touch) .ink-city .chip {padding:7px 10px 7px 11px}
-/* The pause button: under the count while it shows, else in its place. */
-body:has(.ink-live.on) .ink-controls .play .pause {top:calc(var(--top) + 104px)}
-/* A phone on its side has the action buttons under the count: the pause
-   button goes below them, at the foot of the column, clear of the reach a
-   thumb on them is read with (input/cluster.js). */
-@media (max-height:575px) and (min-width:420px) {
-  body:has(.ink-controls.touch) .ink-controls .play .pause {top:auto;bottom:calc(var(--bottom) + 16px)}
+/* A touch screen: 30px pills, as tall as its chips, each in a 40x44 target
+   for a thumb, at the same right edge. */
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-controls .play .corner {top:calc(var(--top) + 12px);right:calc(var(--right) + 9px);gap:0}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 90px)}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 314px))}
+body:not(:has(>#open-full)) .ink-controls.touch .play .corner button {width:40px;height:44px;opacity:1;color:#fff3dc;isolation:isolate}
+body:not(:has(>#open-full)) .ink-controls.touch .play .corner .rim {display:none}
+body:not(:has(>#open-full)) .ink-controls.touch .play .corner button svg:last-child {width:16px;height:16px}
+body:not(:has(>#open-full)) .ink-controls.touch .play .corner button::before {
+  content:'';
+  position:absolute;
+  z-index:-1;
+  inset:7px 5px;
+  border-radius:50%;
+  background:rgba(21,19,42,.72);
+  box-shadow:0 2px 10px rgba(0,0,0,.25);
 }
-/* A phone has Make a course in the list alone. */
-body:has(.ink-controls.touch) .ink-city .make {display:none}
-@media (max-width:600px) {.ink-city .make {display:none}}
-/* Shorter still, the buttons fill the column: the pause button keeps the
-   top corner, the switcher beside it and the count under it. */
-@media (max-height:350px) and (min-width:420px) {
-  body:has(.ink-controls.touch) .ink-controls .play .pause {top:calc(var(--top) + 12px);bottom:auto}
-  body:has(.ink-controls.touch) .ink-city {right:calc(var(--right) + 68px)}
+body:not(:has(>#open-full)) .ink-controls.touch .play .corner .down::before {background:rgba(21,19,42,.9)}
+/* A narrow screen, beside the map: the count goes beside Music, and the
+   course list wraps under the row, at its right edge, where a name has its
+   room. */
+@media (max-width:599px) and (min-height:481px),(max-width:599px) and (max-aspect-ratio:1499/1000) {
+  body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 92px)}
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 90px)}
+  body:not(:has(>#open-full)) .ink-city,
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city {top:calc(var(--top) + 56px);right:calc(var(--right) + 14px)}
+  body:not(:has(>#open-full)) .ink-city .toggle .name,
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 170px))}
 }
-/* A narrow screen: the race clock reaches it, and it gives way during a run. */
-@media (max-width:380px) {
-  body:has(.ink-route .watch:not([hidden])) .ink-city {opacity:0;visibility:hidden}
+/* A phone on its side keeps the race clock by the map, top left, for the
+   action buttons down its right edge: during a run a long name stops short
+   of it, and in a narrower one the count gives way to it. */
+@media (max-height:480px) and (min-aspect-ratio:3/2) {
+  body:has(.ink-controls.touch):not(:has(>#open-full)):has(.ink-route .watch:not([hidden])) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 500px))}
+}
+@media (max-height:480px) and (min-aspect-ratio:3/2) and (max-width:799px) {
+  body:has(.ink-controls.touch):not(:has(>#open-full)):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
+}
+/* A short one, or one on its side: the title card leans left of the row. */
+@media (max-height:350px) and (min-width:420px),(max-height:480px) and (min-aspect-ratio:3/2) {
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live .word {display:none}
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-route .hint {left:calc(50% - 70px)}
+}
+/* There the title card needs the count's place on the smallest. */
+@media (max-height:350px) and (min-width:420px) and (max-width:699px),(max-height:480px) and (min-aspect-ratio:3/2) and (max-width:899px) {
+  body:has(.ink-controls.touch):not(:has(>#open-full)):has(.ink-route .hint:not([hidden])) .ink-live {opacity:0;visibility:hidden}
 }
 body:has(>#open-full) .ink-city {display:none}
 @media (prefers-reduced-motion:reduce) {
@@ -416,7 +453,7 @@ export function livePill({open, read = ask, page = document} = {}) {
     if (visible && !folding.folded && !folding.step(was ? Math.min(1000,now-last) : 0,
       !!hud?.querySelector('.hint:not([hidden])'),!!hud?.querySelector('.watch:not([hidden])'))) {
       // From the word's own width, so the fold moves from its first frame.
-      word.style.maxWidth = word.scrollWidth+'px'
+      if (word.scrollWidth) word.style.maxWidth = word.scrollWidth+'px'
       void word.offsetWidth
       root.classList.add('folded')
     }
@@ -446,8 +483,7 @@ export function citySwitch({current = mapName, choose = chooseMap, courses = nul
   const root = document.createElement('nav')
   root.className = 'ink-city'
   root.setAttribute('aria-label','Courses')
-  root.innerHTML = (courses ? `<button type="button" class="make"><span class="chip">Make a course</span></button>` : '')+
-    `<button type="button" class="toggle" aria-haspopup="menu" aria-expanded="false">`+
+  root.innerHTML = `<button type="button" class="toggle" aria-haspopup="menu" aria-expanded="false">`+
     `<span class="chip"><span class="name"></span>${caret}</span></button>`+
     `<div class="courses" role="menu" aria-label="Courses" hidden><h3>Main courses</h3>${cities.map(c=>
       `<button type="button" class="row" role="menuitemradio" data-city="${c.name}" aria-checked="false">`+
@@ -456,11 +492,10 @@ export function citySwitch({current = mapName, choose = chooseMap, courses = nul
   for (const c of cities) root.querySelector(`[data-city="${c.name}"] .name`).textContent = c.label
   const toggle = root.querySelector('.toggle'), label = toggle.querySelector('.name')
   const list = root.querySelector('.courses'), community = root.querySelector('.community')
-  const make = root.querySelector('.make')
   let visible = false, picker = null, titled = null
   document.body.append(root)
   name(null)
-  // The count stands left of the pills in a wide window (styled above).
+  // The count stands left of the pills (styled above).
   const sized = globalThis.ResizeObserver && new ResizeObserver(()=>{
     if (root.offsetWidth) document.documentElement.style.setProperty('--pills',root.offsetWidth+'px')
   })
@@ -494,12 +529,6 @@ export function citySwitch({current = mapName, choose = chooseMap, courses = nul
     e.preventDefault()
     open(list.hidden,e.detail === 0)
     if (e.detail) toggle.blur()
-  })
-  make?.addEventListener('click',e=>{
-    e.preventDefault()
-    open(false)
-    if (e.detail) make.blur()
-    courses.host.make()
   })
   // A city's own course: here, from its start; the other city's, there.
   list.addEventListener('click',e=>{
