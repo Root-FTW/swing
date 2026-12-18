@@ -2,13 +2,15 @@ import { cities, mapName, chooseMap } from '../map.js'
 
 // How many are playing right now, in a small pill in the top-right corner:
 // a red dot, the number and "playing". It asks the Worker every thirty seconds
-// while the tab is on show, and shows only from 100 players up and only
-// while the number can be had. On arrival it reads in full, then folds to
+// while the tab is on show. On arrival it reads in full, then folds to
 // the dot and the number a few seconds in, or sooner as the first-visit
-// line on the summit goes or the race clock comes up. A click or a tap opens the leaderboard. It
-// asks for a number and sends nothing.
+// line on the summit goes or the race clock comes up. Below 100 players,
+// or while the number cannot be had, it reads "Multiplayer" instead, in
+// full. Either way it is there while the HUD is up, from the first answer,
+// and a click or a tap opens the Multiplayer panel. It asks for a number
+// and sends nothing.
 
-// Fewer than this and the pill keeps out of the way.
+// Fewer than this and the pill shows no number.
 export const floor = 100
 // How often to ask, while the tab is on show. Every open tab asks, so this
 // sets most of the Worker's requests; twice a minute keeps the number
@@ -20,15 +22,17 @@ export const hold = 4000
 export const least = 1200
 
 export const worth = n => Number.isSafeInteger(n) && n >= floor
-export const spoken = n => n.toLocaleString('en')+' playing now, open leaderboard'
+// What a screen reader hears: the count where the pill shows it.
+export const spoken = n => worth(n) ? n.toLocaleString('en')+' playing now, open multiplayer' : 'Open multiplayer'
 
 // The count, or null when it cannot be had: no database, an error, a slow
-// answer or no network.
+// answer or no network. It goes with the site's own cookies, of which the
+// game sets none: a page served from behind a sign-in still gets its count.
 export async function ask(get = globalThis.fetch) {
   const control = new AbortController()
   const timer = setTimeout(()=>control.abort(),8000)
   try {
-    const response = await get('/play/live',{credentials:'omit',referrerPolicy:'origin',signal:control.signal})
+    const response = await get('/play/live',{credentials:'same-origin',referrerPolicy:'origin',signal:control.signal})
     if (response.status !== 200) return null
     const data = await response.json()
     return Number.isSafeInteger(data?.live) && data.live >= 0 ? data.live : null
@@ -86,13 +90,12 @@ export function fold({hold:full = hold, least:min = least} = {}) {
 }
 
 const style = `
-.ink-live {
+.ink-live, button.ink-live {
   --top:env(safe-area-inset-top,0px);
   --right:env(safe-area-inset-right,0px);
   position:fixed;
   /* One row at the top right: this count, then the pills (below), whose
-     width citySwitch keeps in --pills, then Music and Pause, on
-     every device. */
+     width citySwitch keeps in --pills, then Pause. */
   z-index:3;
   top:calc(var(--top) + 12px);
   right:calc(var(--right) + 20px + var(--pills,120px));
@@ -163,13 +166,18 @@ const style = `
   transition:max-width .6s ease,margin-left .6s ease,opacity .45s ease;
 }
 .ink-live.folded .word {max-width:0!important;margin-left:0;opacity:0}
+/* Below the floor, or with no count: the dot and "Multiplayer", never
+   folded, on any screen. */
+.ink-live .name {display:none}
+.ink-live.named :is(.n,.word) {display:none}
+.ink-live.named .name {display:block}
 /* On a phone it is the dot and the number from the start. */
 @media (max-width:699px) {
   body:not(:has(>#open-full)) .ink-live .word {display:none}
 }
-/* Music and Pause end the row as round pills (below). */
-body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 98px + var(--pills,120px))}
-body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 96px + var(--pills,120px))}
+/* Pause ends the row as a round pill (below). */
+body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 59px + var(--pills,120px))}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 56px + var(--pills,120px))}
 /* A touch screen: a little smaller. The button is 44px tall for a thumb;
    the pill sits in it. */
 body:has(.ink-controls.touch) .ink-live {font-size:15px}
@@ -198,9 +206,9 @@ body:has(>#open-full) .ink-live .chip {padding:7px 11px 7px 10px}
   body:has(>#open-full):has(.ink-route .hint:not([hidden])) .ink-live {opacity:0;visibility:hidden}
 }
 /* A short frame (a phone on its side) has the jump button high on the right:
-   the pill goes beside Pause and Music, to their left. */
+   the pill goes beside Pause, to its left. */
 @media (max-height:575px) and (min-width:420px) {
-  body:has(>#open-full) .ink-live {top:calc(var(--top) + 51px);right:calc(var(--right) + 118px)}
+  body:has(>#open-full) .ink-live {top:calc(var(--top) + 51px);right:calc(var(--right) + 66px)}
 }
 @media (prefers-reduced-motion:reduce) {
   .ink-live,.ink-live.on,.ink-live .word,.ink-live .n b {transition:none}
@@ -316,12 +324,12 @@ body:has(>#open-full) .ink-live .chip {padding:7px 11px 7px 10px}
 .ink-city .courses .note {margin:6px 10px 8px;color:#e8dccb;font-size:14px}
 .ink-city .courses .act {justify-content:center;width:calc(100% - 10px);margin:2px 5px 6px;padding:0 12px;border-radius:9px;
   background:rgba(255,243,220,.12);font:italic 800 16px/1 'Barlow Condensed',sans-serif;letter-spacing:.02em;text-transform:uppercase}
-/* Music and Pause end the row, as pills of the same make and
-   height, round: on a desktop 33px each and 6px apart, in the corner. */
-body:not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 92px)}
-body:not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 316px))}
-body:not(:has(>#open-full)) .ink-controls:not(.touch) .play .corner {top:calc(var(--top) + 17.5px)}
-.ink-controls:not(.touch) .play .corner button {
+/* Pause ends the row, a pill of the same make and height, round: on a
+   desktop 33px, 6px from the course list, in the corner. */
+body:not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 53px)}
+body:not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 277px))}
+body:not(:has(>#open-full)) .ink-controls:not(.touch) .corner {top:calc(var(--top) + 17.5px)}
+.ink-controls:not(.touch) .corner button {
   width:33px;
   height:33px;
   opacity:1;
@@ -331,19 +339,19 @@ body:not(:has(>#open-full)) .ink-controls:not(.touch) .play .corner {top:calc(va
   box-shadow:0 2px 10px rgba(0,0,0,.25);
   transition:background .15s;
 }
-.ink-controls:not(.touch) .play .corner .rim {display:none}
-@media (hover:hover) {.ink-controls:not(.touch) .play .corner button:hover {background:rgba(21,19,42,.9)}}
+.ink-controls:not(.touch) .corner .rim {display:none}
+@media (hover:hover) {.ink-controls:not(.touch) .corner button:hover {background:rgba(21,19,42,.9)}}
 body:has(.ink-controls.touch) .ink-city {font-size:15px}
 body:has(.ink-controls.touch) .ink-city .chip {padding:7px 10px 7px 11px}
 /* A touch screen: 30px pills, as tall as its chips, each in a 40x44 target
    for a thumb, at the same right edge. */
-body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-controls .play .corner {top:calc(var(--top) + 12px);right:calc(var(--right) + 9px);gap:0}
-body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 90px)}
-body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 314px))}
-body:not(:has(>#open-full)) .ink-controls.touch .play .corner button {width:40px;height:44px;opacity:1;color:#fff3dc;isolation:isolate}
-body:not(:has(>#open-full)) .ink-controls.touch .play .corner .rim {display:none}
-body:not(:has(>#open-full)) .ink-controls.touch .play .corner button svg:last-child {width:16px;height:16px}
-body:not(:has(>#open-full)) .ink-controls.touch .play .corner button::before {
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-controls .corner {top:calc(var(--top) + 12px);right:calc(var(--right) + 9px);gap:0}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city {right:calc(var(--right) + 50px)}
+body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 274px))}
+body:not(:has(>#open-full)) .ink-controls.touch .corner button {width:40px;height:44px;opacity:1;color:#fff3dc;isolation:isolate}
+body:not(:has(>#open-full)) .ink-controls.touch .corner .rim {display:none}
+body:not(:has(>#open-full)) .ink-controls.touch .corner button svg:last-child {width:16px;height:16px}
+body:not(:has(>#open-full)) .ink-controls.touch .corner button::before {
   content:'';
   position:absolute;
   z-index:-1;
@@ -352,26 +360,17 @@ body:not(:has(>#open-full)) .ink-controls.touch .play .corner button::before {
   background:rgba(21,19,42,.72);
   box-shadow:0 2px 10px rgba(0,0,0,.25);
 }
-body:not(:has(>#open-full)) .ink-controls.touch .play .corner .down::before {background:rgba(21,19,42,.9)}
-/* A narrow screen, beside the map: the count goes beside Music, and the
+body:not(:has(>#open-full)) .ink-controls.touch .corner .down::before {background:rgba(21,19,42,.9)}
+/* A narrow screen, beside the map: the count goes beside Pause, and the
    course list wraps under the row, at its right edge, where a name has its
    room. */
 @media (max-width:599px) and (min-height:481px),(max-width:599px) and (max-aspect-ratio:1499/1000) {
-  body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 92px)}
-  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 90px)}
+  body:not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 53px)}
+  body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-live {right:calc(var(--right) + 50px)}
   body:not(:has(>#open-full)) .ink-city,
   body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city {top:calc(var(--top) + 56px);right:calc(var(--right) + 14px)}
   body:not(:has(>#open-full)) .ink-city .toggle .name,
   body:has(.ink-controls.touch):not(:has(>#open-full)) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 170px))}
-}
-/* A phone on its side keeps the race clock by the map, top left, for the
-   action buttons down its right edge: during a run a long name stops short
-   of it, and in a narrower one the count gives way to it. */
-@media (max-height:480px) and (min-aspect-ratio:3/2) {
-  body:has(.ink-controls.touch):not(:has(>#open-full)):has(.ink-route .watch:not([hidden])) .ink-city .toggle .name {max-width:min(240px,calc(100vw - 500px))}
-}
-@media (max-height:480px) and (min-aspect-ratio:3/2) and (max-width:799px) {
-  body:has(.ink-controls.touch):not(:has(>#open-full)):has(.ink-route .watch:not([hidden])) .ink-live {opacity:0;visibility:hidden}
 }
 /* A short one, or one on its side: the title card leans left of the row. */
 @media (max-height:350px) and (min-width:420px),(max-height:480px) and (min-aspect-ratio:3/2) {
@@ -396,11 +395,13 @@ export function livePill({open, read = ask, page = document} = {}) {
   sheet.textContent = style
   document.head.append(sheet)
   root.innerHTML = `<span class="chip" aria-hidden="true"><i class="dot"></i>`+
-    `<span class="n"><b></b></span><span class="word">Playing</span></span>`
+    `<span class="n"><b></b></span><span class="word">Playing</span><span class="name">Multiplayer</span></span>`
   const number = root.querySelector('.n'), word = root.querySelector('.word')
   const calm = matchMedia('(prefers-reduced-motion: reduce)')
-  let count = null, on = false, visible = false, last = 0
+  let count = null, answered = false, on = false, visible = false, last = 0
   const folding = fold()
+  root.classList.add('named')
+  root.setAttribute('aria-label',spoken(null))
   document.body.append(root)
 
   root.addEventListener('click',e=>{
@@ -415,9 +416,9 @@ export function livePill({open, read = ask, page = document} = {}) {
     const text = n.toLocaleString('en')
     const current = number.querySelector('b:not(.out)')
     if (current.textContent === text) return
-    root.setAttribute('aria-label',spoken(n))
     for (const old of number.querySelectorAll('b.out')) old.remove()
-    if (!visible || calm.matches || !current.textContent) { current.textContent = text; return }
+    // From the word to a number, it does not roll.
+    if (!visible || calm.matches || !current.textContent || root.classList.contains('named')) { current.textContent = text; return }
     const rise = n > Number(current.textContent.replace(/,/g,'')) ? 1 : -1
     const next = document.createElement('b')
     next.textContent = text
@@ -431,26 +432,29 @@ export function livePill({open, read = ask, page = document} = {}) {
   }
 
   function paint() {
-    const show = on && worth(count)
+    const show = on && answered
     if (show !== visible) root.classList.toggle('on',visible = show)
     if (!visible && root === document.activeElement) root.blur()
   }
 
   const asking = poll(read,n=>{
     count = n
+    answered = true
     if (worth(n)) write(n)
+    root.setAttribute('aria-label',spoken(n))
+    root.classList.toggle('named',!worth(n))
     paint()
   },{page})
 
-  // Called every drawn frame, `allowed` while the HUD is up and play is not
-  // paused. Touches the page only when something changes. The seconds in
+  // Called every frame, `allowed` while the HUD is up, paused or not.
+  // Touches the page only when something changes. The seconds in
   // full count only while the pill is on show.
   function show(allowed) {
     const now = performance.now(), was = visible
     on = !!allowed
     paint()
     const hud = document.querySelector('.ink-route:not([hidden])')
-    if (visible && !folding.folded && !folding.step(was ? Math.min(1000,now-last) : 0,
+    if (visible && worth(count) && !folding.folded && !folding.step(was ? Math.min(1000,now-last) : 0,
       !!hud?.querySelector('.hint:not([hidden])'),!!hud?.querySelector('.watch:not([hidden])'))) {
       // From the word's own width, so the fold moves from its first frame.
       if (word.scrollWidth) word.style.maxWidth = word.scrollWidth+'px'

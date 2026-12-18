@@ -3,6 +3,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 import { framed, fullGame, newTab, plainClick, tabKey, guardLink } from './src/card.js'
+import { count as phrases } from './src/sound/phrases.js'
+import { headersFile, uploadable } from './worker/files.js'
 
 // How links to the game look when shared. Crawlers read only the static
 // HTML and need absolute URLs, so the page head is written for one address:
@@ -228,11 +230,20 @@ export default defineConfig(({command,mode})=>{
   if(command!=='build')throw Error('Use npm run dev or npm run preview to serve through the Worker.')
   if(!Object.hasOwn(outputs,mode))throw Error('Unknown build mode: '+mode)
   const target=outputs[mode]
+  // The release verifier checks a Worker-only build and the exact bytes
+  // of the private zoning table. Never include it in static builds.
+  const guarded=target==='edge'
+  if(guarded){
+    const config=JSON.parse(readFileSync('wrangler.jsonc','utf8').replace(/^\s*\/\/.*$/gm,''))
+    if(config.assets.run_worker_first!==true)throw Error('Every request must reach the Worker first')
+  }
   // The capture build adds a deterministic ?proof clock for replays and tests.
   const capture=target==='capture'
   const signup=process.env.SIGNUP==='on'&&!!process.env.SIGNUP_URL
   if(!existsSync('out/pack.bin'))throw Error('Run npm run pack to prepare the scene.')
-  if(['rooftops','crossings'].some(name=>!existsSync('out/sound/'+name+'.mp3'))){
+  // The city's sheet and the score, a file to a phrase.
+  const audio=['crossings',...Array.from({length:phrases},(_,n)=>'rooftops-'+n)]
+  if(audio.some(name=>!existsSync('out/sound/'+name+'.mp3'))){
     throw Error('Run npm run sound to prepare the audio.')
   }
   // Each pack is served in blocks named by its hash: the scene, and one
@@ -283,7 +294,7 @@ export default defineConfig(({command,mode})=>{
       // The island map's tiles, made by tools/island from open city data.
       name:'island',
       writeBundle({dir:out}){
-        if(existsSync('data/island/index.json'))cpSync('data/island',out+'/island',{recursive:true,filter:src=>!src.endsWith('.md')&&!src.endsWith('centreline.json')})
+        if(existsSync('data/island/index.json'))cpSync('data/island',out+'/island',{recursive:true,filter:src=>!src.endsWith('.md')&&!src.endsWith('centreline.json')&&(guarded||!src.endsWith('zones.json'))})
       }
     },{
       name:'scene-blocks',
@@ -292,6 +303,26 @@ export default defineConfig(({command,mode})=>{
         for(const [pack,parts] of blocks)for(const {url,offset,length} of parts){
           writeFileSync(out+'/'+url,pack.subarray(offset,offset+length))
         }
+      }
+    },{
+      // Only static builds need a headers file. The Worker supplies the
+      // headers itself on every request to this fork's edge deployment.
+      name:'headers',
+      writeBundle({dir:out}){
+        if(!guarded)writeFileSync(out+'/_headers',headersFile())
+      },
+      closeBundle(){
+        const out='out/'+target,stray=[]
+        const walk=dir=>{for(const entry of readdirSync(out+dir,{withFileTypes:true})){
+          const path=dir+'/'+entry.name
+          if(entry.isDirectory())walk(path)
+          else if(!entry.isFile())stray.push(path)
+          else if(guarded&&path==='/island/zones.json'){
+            if(!readFileSync(out+path).equals(readFileSync('data'+path)))stray.push(path)
+          }else if(!uploadable(path)||(guarded&&path==='/_headers'))stray.push(path)
+        }}
+        walk('')
+        if(stray.length)throw Error('Not served, or not served as the Worker would: '+stray.slice(0,5).join(', '))
       }
     }]
   }

@@ -1,5 +1,3 @@
-const NOTES = '<path d="M7.4 5.7 20.8 2.6l-.4 13.6-2.2.2.2-8.4-8.5 2-.3 8.6-2.3.1zM6.2 15.8c2-.6 3.6.4 3.4 2.2-.3 3.2-6.8 4.4-7 1.2-.1-1.7 1.7-2.9 3.6-3.4Zm10.8-2.2c2-.6 3.6.4 3.4 2.2-.3 3.2-6.8 4.4-7 1.2-.1-1.7 1.7-2.9 3.6-3.4Z"/>'
-
 // Separate pen shapes for the solid marks and the lighter, broken outlines.
 const marks = {
   gauge: '<path d="M2 17A10 10 0 0 1 22 16.4l-3.2.2A6.9 6.9 0 0 0 5.1 17zm8.6-.2 6-8.3-3 9.3a1.8 1.8 0 0 1-3-1Z"/>',
@@ -10,8 +8,6 @@ const marks = {
   play: '<path d="M5 2.3 21.6 12 4.1 22.5z"/>',
   sound: '<path d="m1 9 5.3-.4L12 3.7l-.7 16.6-5.6-4.7-4.8-.2z"/><path class="line" d="M15 8.6q4 3.5-.3 7.2m3.6-10.5q7 6.9-.2 13"/>',
   muted: '<path d="m1 9 5.3-.4L12 3.7l-.7 16.6-5.6-4.7-4.8-.2z"/><path class="line" d="m15.6 9.2 6.5 6m-.2-6.4-6.8 6.9"/>',
-  music: NOTES,
-  tacet: NOTES+'<path style="stroke:#140f28;stroke-width:5.5;fill:none" d="M3.4 2.6 20.8 21"/><path class="line" d="M3.4 2.6 20.8 21"/>',
   sun: '<path d="M5 15a7 7 0 0 1 14 0zM1 17l22-.5-.2 2-22-.3zm5 4.2 11.6-.7-1 1.9z"/><path class="line" d="m12 5 .2-3M6 7 4 4m14 3 2.5-3M3 11l-2.1-1m20.2 1 2-1"/>',
   moon: '<path d="M21 15A10 10 0 0 1 9 2C-.5 4-.5 18 8.1 21c5.5 2 11-.6 12.9-6Zm-3-14q0 4-5 4 4 1 4 5 1-4 5-4-4-1-4-5Z"/>',
   full: '<path class="line" d="m3 9 .5-5.6L9 3m6 .5h6l-.4 6M3 15l.3 5.8L9 21m6 0 5.7-.5L21 15"/>',
@@ -19,6 +15,10 @@ const marks = {
   reset: '<path d="M4 10A9.2 9.2 0 0 1 21 8.7c4 13-15 18-18 5.1 6.5 11 18.4 4 15-4.4-2.2-5.7-10-4.7-11.8.8l3.9 1-8.4 1.4L1 4z"/>',
   // A course of orbs: two, and the way between them.
   course: '<path class="line" style="stroke-dasharray:2.2 2.6" d="M8.6 14.6Q11 8.6 14.8 8.2"/><circle cx="6.2" cy="17.6" r="3.9"/><circle class="line" cx="17.8" cy="6.4" r="3.6"/>',
+  // The Course Builder: three bricks, two laid and one on top across them.
+  brick: '<path d="m1.8 13.9 9.4-.3.2 7-9.5.2zm11-.3 9.4.1-.1 7-9.3-.1zM6.7 5.4l10.6-.3.2 6.9-10.7.2z"/>',
+  // A map folded in three.
+  map: '<path d="M2.2 5.6 7.7 3.3l-.2 15.5-5.4 2.3zM9 3.2l6.1 2.3.1 15.4-6.4-2.2zm7.5 2.2 5.4-2.3-.2 15.5-5.3 2.3z"/>',
   trophy: '<path d="M6 2.6 18.3 2l-.6 5.2c3.9-1.7 4.8 2.9-.9 5.3-1 1.6-2.2 2.7-3.6 3.2l.3 2.8 3.3.4.3 2.6-10.5.3.2-2.8 3.5-.4.1-2.8C8.9 15.1 7.7 14 6.8 12.3 1.3 10.1 1.9 5.3 5.8 7.2zm-.1 6.7C4.6 8.3 4 9.2 6 10.4zm12 .2-.1 1.2c1.8-1.1 1.5-2.1.1-1.2z"/>',
   // The camera assist: a camera marked A, and struck through when off.
   auto: '<path class="line" d="M3.2 7.6 14.2 7.2l.3 9.8-11.3.2ZM14.6 10.9 20.8 8l-.2 8.4-5.8-2.8"/><path class="line" style="stroke-width:1.6" d="M6.5 14.5 8.8 9.6l2.3 4.9M7.4 12.9h2.8"/>',

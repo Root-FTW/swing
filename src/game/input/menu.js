@@ -1,7 +1,7 @@
 // The pause menu's card, top to bottom: the heading and Resume, the things
-// to do (Restart, the Leaderboard, and a third that opens a panel of its
-// own when the game offers one), Make a course with Leave course beside it
-// while a course from a link is on, the settings as a row of round switches,
+// to do (Restart, the Leaderboard, the Character panel when the game offers
+// it, and the Course Builder), Leave course under them while a course from a
+// link is on, the settings as a row of round switches,
 // and the optional Get Updates form. The controls are shown on the
 // screen at the start, not here. Plain markup, kept apart from the page so
 // it can be read and tested.
@@ -74,9 +74,9 @@ export function markup({signup=false, state={}, device={}, mode='keys'}={}) {
           ${button('reset','Restart','reset','R')}
           ${button('board','Leaderboard','trophy','Tab')}
           <button class="entry" type="button" hidden><i class="swatch"></i><span></span></button>
+          ${button('maker','Course Builder','brick')}
         </div>
         <div class="actions make">
-          ${button('maker','Make a course','course')}
           <button data-do="leaveCourse" type="button" hidden>${icon('exit')}<span>Leave course</span></button>
           <button data-do="ownCourse" type="button" hidden>${icon('course')}<span>Your course</span></button>
         </div>

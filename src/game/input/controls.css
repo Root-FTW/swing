@@ -8,6 +8,7 @@
   cursor:grab;
 }
 .play-surface.looking {cursor:grabbing}
+.play-surface.on-map:not(.looking) {cursor:pointer}
 .ink-controls {
   --ink:#201b34;
   --sheet:#ffedcf;
@@ -136,28 +137,27 @@
 }
 .ink-controls .rim {position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 .ink-controls .play button svg:last-child {width:53%;height:53%}
-/* Music and Pause, on every device: at the right edge, ending the
-   row of the count and the city switcher, as round pills (live.js). */
-.ink-controls .play .corner {
-  position:absolute;
+/* Keep Pause at the end of the top row, even while the menu is open. */
+.ink-controls .corner {
+  position:fixed;
   top:calc(var(--top) + 58px);
   right:calc(var(--right) + 14px);
   display:flex;
   gap:6px;
 }
-.ink-controls .play .corner button {position:relative;width:46px;height:46px;opacity:.65}
-.ink-controls .play .corner button:focus-visible {opacity:1}
+.ink-controls .corner button {position:relative;width:46px;height:46px;opacity:.65;color:#fff2d9;transition:opacity .13s}
+.ink-controls .corner button svg:last-child {width:53%;height:53%;fill:currentColor}
+.ink-controls .corner button:focus-visible {opacity:1}
 @media (hover:hover) {
-  .ink-controls .play .corner button:hover {opacity:1}
+  .ink-controls .corner button:hover {opacity:1}
 }
 /* In a frame, the page's link to the full game (src/card.js) holds the
    top-right corner: pause moves below it, or beside it on a narrow card,
-   where the link shows its icon alone and there is no room for Music. */
-body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
+   where the link shows its icon alone. */
+body:has(>#open-full) .ink-controls .corner {top:calc(var(--top) + 50px)}
 @media (max-width:419px) {
-  body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 8px);right:calc(var(--right) + 48px)}
-  body:has(>#open-full) .ink-controls .play .pause {width:40px;height:40px}
-  body:has(>#open-full) .ink-controls .play .music {display:none}
+  body:has(>#open-full) .ink-controls .corner {top:calc(var(--top) + 8px);right:calc(var(--right) + 48px)}
+  body:has(>#open-full) .ink-controls .corner .pause {width:40px;height:40px}
 }
 .ink-controls .play button:focus-visible {opacity:1}
 @media (hover:hover) {
@@ -237,15 +237,45 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
   border:none;
   width:364px;
   max-width:calc(100% - var(--left) - var(--right) - 20px);
-  max-height:calc(100% - var(--top) - var(--bottom) - 16px);
-  inset:var(--top) var(--right) var(--bottom) var(--left);
+  --above:0px;
+  --below:0px;
+  max-height:calc(100% - var(--top) - var(--above) - var(--bottom) - var(--below) - 16px);
+  inset:calc(var(--top) + var(--above)) var(--right) calc(var(--bottom) + var(--below)) var(--left);
   padding:9px;
   margin:auto clamp(10px,5vw,96px) auto auto;
   overflow:auto;
   overscroll-behavior:contain;
   touch-action:pan-y;
 }
-.ink-controls dialog::backdrop {background:#100c2461}
+.ink-controls dialog::backdrop {background:none}
+/* The HUD stays as it is in play, so on a desktop the card keeps below it:
+   below the top row (live.js), and in a race below the clock too, which is
+   under the row at the right. The touch card is centered above the HUD. */
+body:not(:has(>#open-full)) .ink-controls:not(.touch) dialog {--above:60px;--below:14px}
+/* With the pause card up, the keys' strip shows again at the foot (overlay.js):
+   the card keeps clear of it too. */
+@media (min-height:576px) {
+  body:not(:has(>#open-full)) .ink-controls:not(.touch) dialog:has(>article:first-child:not([hidden])) {--below:calc(clamp(14px,4vh,42px) + 50px)}
+}
+body:not(:has(>#open-full)):has(.ink-route:not([hidden]) .watch:not([hidden])) .ink-controls:not(.touch) dialog {--above:132px}
+@media (max-width:599px) and (min-height:481px),(max-width:599px) and (max-aspect-ratio:1499/1000) {
+  body:not(:has(>#open-full)) .ink-controls:not(.touch) dialog {--above:104px}
+  body:not(:has(>#open-full)):has(.ink-route:not([hidden]) .watch:not([hidden])) .ink-controls:not(.touch) dialog {--above:166px}
+}
+/* There the card is over the top row's pieces the dialog holds (keep.js),
+   but a list one of them opens is over the card. */
+.ink-controls.touch dialog>article {z-index:5}
+body:has(.ink-controls.touch) .ink-city.open {z-index:6}
+/* Paused, the frame dims under the HUD, which stays just as it is in play:
+   the map and the clock under it, the rest kept in the dialog (keep.js). */
+body:has(.ink-controls dialog[open])::after {
+  content:'';
+  position:fixed;
+  inset:0;
+  z-index:0;
+  background:#100c2461;
+  pointer-events:none;
+}
 .ink-controls article {
   position:relative;
   padding:24px 24px 20px;
@@ -296,10 +326,12 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
 /* An X, for a card opened over the game itself. */
 .ink-controls header button.close {width:46px;padding:0}
 .ink-controls header button.close svg {width:20px;height:20px}
-/* Restart and the Leaderboard: the two things to do, side by side and
-   alike, in the ink outline of the email field below. A third, when the
-   game offers a panel (overlay.js), stands with them: then all three put
-   the mark above the word, and a key in the corner. */
+/* Restart, the Leaderboard, the Character panel the game offers
+   (overlay.js) and the Course Builder: the things to do, side by side and
+   alike, in the ink outline of the email field below. Three put the mark
+   above the word, and a key in the corner. Four make two rows of two, each
+   as two alone are, or one row on a wide card. Leave course and Your
+   course, a row under them, show only with a course on. */
 .ink-controls .actions {display:flex;gap:10px;margin-top:14px}
 .ink-controls .actions button {
   flex:1 1 0;
@@ -316,7 +348,9 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
 .ink-controls .actions button:is(:hover,:active) {background:#ffe4bd}
 .ink-controls .actions :is(svg,kbd,.swatch) {flex-shrink:0}
 .ink-controls .actions svg {width:20px;height:20px}
-.ink-controls .actions span {overflow:hidden;text-overflow:ellipsis}
+/* A name too long for its tile, Course Builder on the narrowest, takes two
+   lines rather than losing its end. */
+.ink-controls .actions span {overflow:hidden;text-overflow:ellipsis;white-space:normal;text-wrap:balance}
 .ink-controls.keys .actions button {justify-content:flex-start;padding-inline:10px}
 .ink-controls .actions kbd {margin-left:auto}
 /* The offered panel's swatch: what it gives (the portrait of the person playing), in a ring of ink. */
@@ -324,6 +358,9 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
 .ink-controls .actions[data-n="3"] {gap:8px}
 .ink-controls .actions[data-n="3"] button {flex-direction:column;justify-content:center;height:58px;gap:3px;font-size:14px;padding-inline:4px}
 .ink-controls .actions[data-n="3"] kbd {position:absolute;top:3px;right:3px;margin:0;font-size:11px;padding:1px 3px;min-width:0}
+.ink-controls .actions[data-n="4"] {flex-wrap:wrap;gap:8px}
+.ink-controls .actions[data-n="4"] button {flex:1 1 calc(50% - 5px)}
+.ink-controls .actions.make:not(:has(>:not([hidden]))) {display:none}
 /* The settings: round switches with a short name and the state under it,
    in one row, or two when there are too many for one (overlay.js counts
    those on show into --n). A switch that is on is lit; one that is off is
@@ -336,10 +373,9 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
   row-gap:4px;
   margin:12px -5px 0;
 }
-.ink-controls .settings:is([data-n="7"],[data-n="8"]) {--cols:4}
-@media (max-width:409px) {
-  .ink-controls .settings[data-n="6"] {--cols:3}
-}
+/* Six names such as Vibrate and Fullscreen do not fit side by side in the
+   card: two rows of three. */
+.ink-controls .settings[data-n="6"] {--cols:3}
 .ink-controls .settings button {
   flex-direction:column;
   gap:0;
@@ -449,6 +485,8 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
    in its corner. */
 @media (min-width:540px) and (min-height:576px) {
   .ink-controls .actions kbd {position:absolute;top:3px;right:3px;margin:0;font-size:11px;padding:1px 3px;min-width:0}
+  /* Two by two, a little less inside each tile: Course Builder fits on one line. */
+  .ink-controls.keys .actions[data-n="4"] button {padding-inline:8px}
 }
 @media (max-width:370px) {
   .ink-controls {font-size:14px}
@@ -484,6 +522,10 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
   .ink-controls .actions button {height:44px}
   .ink-controls .actions[data-n="3"] button {flex-direction:row;height:44px;gap:6px}
   .ink-controls .actions[data-n="3"] kbd {display:none}
+  /* Four stay in one row here: a second would push the card past a phone's height. */
+  .ink-controls .actions[data-n="4"] {flex-wrap:nowrap}
+  .ink-controls .actions[data-n="4"] button {flex:1 1 0;justify-content:center;gap:5px;font-size:14px;padding-inline:4px}
+  .ink-controls .actions[data-n="4"] kbd {display:none}
   .ink-controls .settings {--cols:var(--n,5);margin-top:6px}
   .ink-controls .settings[data-n] {--cols:var(--n)}
   /* On its side, Get Updates is one band: the label and small line left, the field right. */
@@ -493,11 +535,37 @@ body:has(>#open-full) .ink-controls .play .corner {top:calc(var(--top) + 50px)}
   .ink-controls .news .signup .done {min-height:42px}
   .ink-controls .news .signup .said {grid-column:1/-1}
 }
+/* A desktop window of laptop height: the pause card wider and lower, as on
+   a phone on its side, so all of it, Get Updates too, fits between the top
+   row and the keys' strip without scrolling. It keeps to the right. */
+@media (min-height:576px) and (max-height:920px) and (min-width:960px) {
+  .ink-controls:not(.touch) dialog:has(>article:first-child:not([hidden])) {width:560px}
+  .ink-controls:not(.touch) dialog>article:first-child {padding:16px 20px 14px}
+  .ink-controls:not(.touch) dialog>article:first-child header {margin-bottom:2px;padding-bottom:9px}
+  .ink-controls:not(.touch) dialog>article:first-child h2 {font-size:34px}
+  .ink-controls:not(.touch) dialog>article:first-child header button {height:38px}
+  .ink-controls:not(.touch) dialog>article:first-child .actions {margin-top:10px}
+  /* The four in one row, each its mark above its word and its key in the corner. */
+  .ink-controls:not(.touch) dialog>article:first-child .actions[data-n="4"] {flex-wrap:nowrap}
+  .ink-controls:not(.touch) dialog>article:first-child .actions:is([data-n="3"],[data-n="4"]) button {flex:1 1 0;flex-direction:column;justify-content:center;height:54px;gap:3px;font-size:14px;padding-inline:4px}
+  .ink-controls:not(.touch) dialog>article:first-child .actions:is([data-n="3"],[data-n="4"]) kbd {position:absolute;top:3px;right:3px;margin:0;font-size:11px;padding:1px 3px;min-width:0}
+  .ink-controls:not(.touch) dialog>article:first-child .actions.make {margin-top:8px}
+  .ink-controls:not(.touch) dialog>article:first-child .actions.make button {height:40px}
+  .ink-controls:not(.touch) dialog>article:first-child .settings {margin-top:8px}
+  .ink-controls:not(.touch) dialog>article:first-child .settings[data-n] {--cols:var(--n)}
+  .ink-controls:not(.touch) dialog>article:first-child .news {margin-top:8px;padding-top:10px}
+  .ink-controls:not(.touch) dialog>article:first-child .news .signup {grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:20px;row-gap:3px;align-items:center}
+  .ink-controls:not(.touch) dialog>article:first-child .news .signup :is(.join,.done) {grid-column:2;grid-row:1/span 2}
+  .ink-controls:not(.touch) dialog>article:first-child .news .signup .done {min-height:42px}
+  .ink-controls:not(.touch) dialog>article:first-child .news .signup .said {grid-column:1/-1}
+}
 @media (max-height:575px) and (min-width:540px) and (max-width:639px) {
   .ink-controls {font-size:14px}
   .ink-controls article {padding-inline:13px}
   .ink-controls .actions {gap:8px}
   .ink-controls .actions button {gap:5px;font-size:15px}
+  .ink-controls .actions[data-n="4"] {gap:6px}
+  .ink-controls .actions[data-n="4"] button {gap:4px;font-size:13px;padding-inline:2px}
   .ink-controls .settings span {font-size:12px}
 }
 @media (max-height:370px) and (min-width:540px) {

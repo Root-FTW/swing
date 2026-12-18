@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {tally,describe,family,refusal,stages,families,devices,times,rates,cities,rated,starts,splits,earlies,steps,sinces,deeds,stills,busies,views,fixeds,settled,phases,spans} from '../src/vitals.js'
 import {vitals,sweep} from '../worker/vitals.js'
+import {life,key,room,reaches,lasted,beat,recent,helds,bandOf} from '../src/alive.js'
 
 const origin='https://example.com'
 const now=Date.UTC(2026,11,12,8)
@@ -602,4 +603,281 @@ test('a loss in the load is counted once more under its step, where the page loo
   for(const step of steps)assert.equal((await vitals(post({version:1,device:'phone',gpu:'apple',events:[['loss','at '+step+' manhattan']]}),db,now,1)).status,204,step)
   for(const detail of ['at sunset','at sent sunset','at sent 10 sunset','at made paris','at made sunset seen','made sunset','at made sunset memory 2'])
     assert.equal((await vitals(post({version:1,device:'phone',gpu:'apple',events:[['loss',detail]]}),db,now,1)).status,400,detail)
+})
+
+// A tab's storage, and the time of day.
+function tab(){
+  const kept=new Map()
+  return {kept,getItem:k=>kept.has(k)?kept.get(k):null,setItem:(k,v)=>kept.set(k,String(v)),removeItem:k=>kept.delete(k)}
+}
+
+test('a page in sight keeps a note that it is alive, and takes it away when hidden, left or failed',()=>{
+  const store=tab()
+  let wall=1e12
+  const page=life({store,city:'manhattan',cities,wall:()=>wall})
+  assert.equal(page.died,null,'no page before it')
+  assert.equal(page.ended,0)
+  assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'start',at:1e12,t:1e12,n:0})
+  wall+=3000
+  page.stage('page')
+  page.stage('nowhere')
+  wall+=beat
+  page.beat()
+  assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'page',at:1e12+3000,t:1e12+3000+beat,n:0})
+  page.hid()
+  assert.equal(store.getItem(key),null,'hidden: a page ended now is not counted')
+  page.beat()
+  page.stage('scene')
+  assert.equal(store.getItem(key),null,'nor while it stays hidden')
+  wall+=60000
+  page.seen()
+  assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'scene',at:1e12+3000+beat,t:wall,n:0})
+  page.stage('failed')
+  page.end()
+  page.beat()
+  page.seen()
+  assert.equal(store.getItem(key),null,'a page that failed has said so itself')
+  // Another map keeps no note, and clears one it finds.
+  store.setItem(key,'{}')
+  const other=life({store,city:'elsewhere',cities,wall:()=>wall})
+  other.stage('page')
+  other.beat()
+  assert.equal(store.getItem(key),null)
+  // Storage that is refused changes nothing.
+  const refused={getItem(){throw Error('refused')},setItem(){throw Error('refused')},removeItem(){throw Error('refused')}}
+  const quiet=life({store:refused,city:'sunset',cities,wall:()=>wall})
+  quiet.stage('page')
+  quiet.beat()
+  quiet.hid()
+  assert.equal(quiet.died,null)
+})
+
+test('a page that finds the note of the one before it counts it once, with where it ended',async()=>{
+  const store=tab()
+  let wall=1e12
+  const open=()=>life({store,city:'manhattan',cities,wall:()=>wall})
+  // The first plays for nine seconds and is ended without a word.
+  const first=open()
+  for(const name of ['page','scene','world','frame']){
+    wall+=2000
+    first.stage(name)
+  }
+  wall+=1000
+  first.stage('input')
+  for(let k=0;k<4;k++){
+    wall+=beat
+    first.beat()
+  }
+  wall+=1500
+  // The tab opens the game again.
+  wall+=3000
+  const second=open()
+  assert.equal(second.died,'manhattan input 5')
+  assert.equal(second.ended,1)
+  assert.equal(JSON.parse(store.getItem(key)).n,1)
+  // Ended again, while loading.
+  wall+=4000
+  second.stage('page')
+  wall+=700
+  const third=open()
+  assert.equal(third.died,'manhattan page 0 again')
+  assert.equal(third.ended,2,'two in a row')
+  // Left as any page is: the one after it finds nothing.
+  third.hid()
+  const fourth=open()
+  assert.equal(fourth.died,null)
+  assert.equal(fourth.ended,0)
+  // A note from long ago is of another sitting; one that is not ours is no note.
+  const old=open()
+  old.stage('input')
+  wall+=recent+1
+  assert.equal(open().died,null)
+  for(const note of ['nonsense','[]','null','{"city":"paris","stage":"input","at":1,"t":2,"n":0}',
+    '{"city":"sunset","stage":"failed","at":1,"t":2,"n":0}',JSON.stringify({city:'sunset',stage:'input',at:wall+5,t:wall,n:0}),
+    JSON.stringify({city:'sunset',stage:'input',at:wall,t:wall+9e5,n:0}),JSON.stringify({city:'sunset',stage:'input',at:'1',t:wall,n:0})]){
+    store.setItem(key,note)
+    assert.equal(open().died,null,note)
+  }
+  // A long life is in the last band.
+  store.setItem(key,JSON.stringify({city:'sunset',stage:'input',at:wall-3.6e6,t:wall-10,n:0}))
+  assert.equal(open().died,'sunset input 600')
+
+  // A page with the crowd says so in its note, each time it writes.
+  const town=tab()
+  const enter=()=>life({store:town,city:'manhattan',cities,wall:()=>wall})
+  const alone=enter()
+  alone.stage('input')
+  assert.equal(JSON.parse(town.getItem(key)).c,undefined)
+  town.setItem(room,'in')
+  wall+=6000
+  alone.beat()
+  assert.equal(JSON.parse(town.getItem(key)).c,1)
+  // Ended there: the page after it tells it, and is not with the crowd by
+  // the mark it found, whatever it goes on to write.
+  const after=enter()
+  assert.equal(after.died,'manhattan input 5 crowd')
+  after.stage('frame')
+  assert.equal(JSON.parse(town.getItem(key)).c,undefined)
+  wall+=1000
+  assert.equal(enter().died,'manhattan frame 0 again')
+  // Out of the room before it ended: not with the crowd.
+  town.removeItem(room)
+  town.removeItem(key)
+  const guest=enter()
+  town.setItem(room,'in')
+  guest.stage('input')
+  town.removeItem(room)
+  wall+=beat
+  guest.beat()
+  const last=enter()
+  assert.equal(last.died,'manhattan input 0')
+  // And one ended in the room, after another: both words, in that order.
+  town.setItem(room,'in')
+  last.beat()
+  assert.equal(enter().died,'manhattan start 0 crowd again')
+
+  // The tally sends it once the GPU family is known, in a request of its
+  // own, and tells the note of each stage but a failure.
+  const sent=[],told=[]
+  const note={died:'manhattan input 5',stage:name=>told.push(name),end:()=>told.push('end')}
+  const report=tally({send:d=>sent.push(d),device:'phone',city:'manhattan',now:()=>0,life:note})
+  assert.equal(sent.length,0)
+  const apple={getExtension:()=>({UNMASKED_RENDERER_WEBGL:1}),getParameter:()=>'Apple GPU'}
+  report.gpu(apple)
+  report.gpu(apple)
+  report.stage('page')
+  report.stage('page')
+  report.stage('failed')
+  await null
+  assert.deepEqual(told,['page','end'])
+  const own=sent.filter(d=>d.events.some(e=>e[0]==='died'))
+  assert.deepEqual(own,[{version:1,device:'phone',gpu:'apple',events:[['died','manhattan input 5']]}])
+  const none=[]
+  tally({send:d=>none.push(d),device:'phone',city:'manhattan',life:{died:null,stage(){},end(){}}}).gpu(null)
+  tally({send:d=>none.push(d),allowed:()=>false,device:'phone',city:'manhattan',life:note}).gpu(null)
+  assert.equal(none.length,0)
+
+  // The Worker counts each, and refuses what is off the lists.
+  const {db,rows}=memory()
+  for(const packet of own)assert.equal((await vitals(post(packet),db,now,1)).status,204)
+  assert.deepEqual(rows().map(r=>[r.device,r.gpu,r.kind,r.detail,r.n]),[['phone','apple','died','manhattan input 5',1]])
+  for(const city of cities)for(const stage of reaches)for(const band of lasted)for(const more of ['',' again',' crowd',' crowd again'])
+    assert.equal((await vitals(post(page([['died',city+' '+stage+' '+band+more]])),db,now,1)).status,204,city+' '+stage+' '+band+more)
+  for(const detail of ['manhattan input','manhattan input 7','paris input 5','manhattan failed 5','manhattan input 5 twice','input 5','manhattan input 5 again crowd','manhattan input 5 crowd crowd'])
+    assert.equal((await vitals(post(page([['died',detail]])),db,now,1)).status,400,detail)
+})
+
+test('what a page holds on the graphics card goes out once with the rate, in its band, on its own',async()=>{
+  const MB=1048576
+  const run=(read,etc={})=>{
+    const sent=[]
+    const report=tally({send:d=>sent.push(d),device:'phone',city:'manhattan',...etc})
+    report.holds(read)
+    for(let t=0;t<=rated+1;t+=1/16)report.played(1/16,4)
+    for(let i=0;i<4000;i++)report.played(1/60)
+    return sent
+  }
+  assert.deepEqual(run(()=>512*MB).map(d=>d.events),[[['rate','manhattan 15']],[['busy','manhattan 15 0']],[['held','manhattan 500']]])
+  assert.deepEqual(run(()=>512*MB).at(-1),{version:1,device:'phone',gpu:'none',events:[['held','manhattan 500']]})
+  const band=bytes=>run(()=>bytes,{city:'sunset'}).at(-1).events[0][1]
+  assert.deepEqual([0,199.9,200,299,300,450,699,700,999,1000,1499,1500,9000].map(mb=>band(mb*MB)),
+    ['0','0','200','200','300','400','600','700','800','1000','1000','1500','1500'].map(edge=>'sunset '+edge))
+  assert.deepEqual(helds.map(edge=>bandOf(Number(edge)*MB)),helds)
+  assert.equal(helds.length,10)
+  // Not told, or not a number of bytes: the rate goes out without it.
+  for(const read of [null,undefined,'512',()=>NaN,()=>-1,()=>undefined,()=>null,()=>Infinity,()=>'512',()=>{throw Error('lost')}])
+    assert.deepEqual(run(read).map(d=>d.events[0][0]),['rate','busy'],String(read))
+  assert.equal(run(()=>512*MB,{allowed:()=>false}).length,0)
+  assert.equal(run(()=>512*MB,{city:'paris'}).length,0)
+  // The Worker counts each band of each city, and nothing else.
+  const {db,rows}=memory()
+  for(const d of run(()=>512*MB))assert.equal((await vitals(post(d),db,now,1)).status,204)
+  assert.deepEqual(rows().filter(r=>r.kind==='held').map(r=>[r.device,r.gpu,r.detail,r.n]),[['phone','none','manhattan 500',1]])
+  for(const city of cities)for(const edge of helds)
+    assert.equal((await vitals(post(page([['held',city+' '+edge]])),db,now,1)).status,204,city+' '+edge)
+  for(const bad of ['manhattan','manhattan 250','manhattan 512','paris 200','manhattan h200','200','manhattan 200 again','manhattan 200 300'])
+    assert.equal((await vitals(post(page([['held',bad]])),db,now,1)).status,400,bad)
+})
+
+test('the note that a page is alive carries the band of what it holds, and the page after it counts it with the band',async()=>{
+  const MB=1048576,store=tab()
+  let wall=1e12,bytes=0
+  const open=()=>life({store,city:'manhattan',cities,wall:()=>wall})
+  const first=open()
+  first.stage('page')
+  assert.equal('h' in JSON.parse(store.getItem(key)),false,'Before the page can tell, the note is as it was')
+  first.holds(()=>bytes)
+  first.beat()
+  assert.equal(JSON.parse(store.getItem(key)).h,'0')
+  bytes=180*MB
+  first.stage('world')
+  assert.equal(JSON.parse(store.getItem(key)).h,'0')
+  for(const [held,band] of [[420,'400'],[530,'500'],[2000,'1500']]){
+    bytes=held*MB
+    wall+=beat
+    first.beat()
+    assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'world',at:1e12,t:wall,n:0,h:band})
+  }
+  // What is not a number of bytes leaves the note without a band.
+  for(const read of [()=>NaN,()=>-5,()=>undefined,()=>{throw Error('lost')},null]){
+    first.holds(read)
+    first.beat()
+    assert.equal('h' in JSON.parse(store.getItem(key)),false,String(read))
+  }
+  first.holds(()=>530*MB)
+  first.stage('input')
+  wall+=7000
+  first.beat()
+  // Ended without a word; the tab opens the game again.
+  wall+=3000
+  const second=open()
+  assert.equal(second.died,'manhattan input 5 h500')
+  second.holds(()=>250*MB)
+  second.stage('page')
+  wall+=700
+  const third=open()
+  assert.equal(third.died,'manhattan page 0 h200 again')
+  // With the crowd, the band comes before that word.
+  store.setItem(room,'in')
+  third.holds(()=>610*MB)
+  third.stage('frame')
+  assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'frame',at:wall,t:wall,n:1,h:'600',c:1})
+  wall+=100
+  assert.equal(open().died,'manhattan frame 0 h600 crowd again')
+  store.removeItem(room)
+  // A note without a band, as pages wrote before, counts as it did; one
+  // with a band off the list counts without it.
+  for(const [h,told] of [[undefined,'sunset input 5'],['500','sunset input 5 h500'],[500,'sunset input 5'],['250','sunset input 5'],
+    ['h500','sunset input 5'],[null,'sunset input 5'],[['500'],'sunset input 5']]){
+    store.setItem(key,JSON.stringify({city:'sunset',stage:'input',at:wall-6000,t:wall,n:0,h}))
+    assert.equal(open().died,told,JSON.stringify(h))
+  }
+
+  // The tally gives the note what to ask, and sends what the note before
+  // told with its band, in a request of its own.
+  const sent=[],asked=[]
+  const note={died:'manhattan input 5 h500 again',stage(){},end(){},holds:read=>asked.push(read)}
+  const report=tally({send:d=>sent.push(d),device:'phone',city:'manhattan',now:()=>0,life:note})
+  const read=()=>530*MB
+  report.holds('nothing')
+  report.holds(read)
+  assert.deepEqual(asked,[read])
+  report.gpu({getExtension:()=>({UNMASKED_RENDERER_WEBGL:1}),getParameter:()=>'Apple GPU'})
+  assert.deepEqual(sent,[{version:1,device:'phone',gpu:'apple',events:[['died','manhattan input 5 h500 again']]}])
+  // A note that cannot be told what to ask is left alone.
+  tally({send(){},city:'manhattan',life:{died:null,stage(){},end(){}}}).holds(read)
+
+  // The Worker counts every label, with a band or without, and refuses
+  // what is off the lists.
+  const {db,rows}=memory()
+  assert.equal((await vitals(post(sent[0]),db,now,1)).status,204)
+  assert.deepEqual(rows().map(r=>[r.device,r.gpu,r.kind,r.detail,r.n]),[['phone','apple','died','manhattan input 5 h500 again',1]])
+  const labels=new Set()
+  for(const city of cities)for(const stage of reaches)for(const band of lasted)for(const held of ['',...helds.map(edge=>' h'+edge)])
+    for(const more of ['',' again',' crowd',' crowd again'])labels.add(city+' '+stage+' '+band+held+more)
+  assert.equal(labels.size,5280)
+  for(const label of labels)assert.equal((await vitals(post(page([['died',label]])),db,now,1)).status,204,label)
+  for(const detail of ['manhattan input 5 h250','manhattan input 5 500','manhattan input 5 again h500','manhattan input h500',
+    'manhattan input 5 h500 h500','manhattan input 5 h','manhattan input 5 h500 twice','manhattan input 5  h500','manhattan input 5 crowd h500'])
+    assert.equal((await vitals(post(page([['died',detail]])),db,now,1)).status,400,detail)
 })

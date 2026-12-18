@@ -2,6 +2,7 @@
 // reaches and any failure as a tally: no session, browser or network ID, no
 // user agent, only a coarse device class and GPU family.
 import {mapName} from './map.js'
+import {life,beat,helds,bandOf} from './alive.js'
 export const stages=['page','scene','world','frame','input','failed']
 export const families=['apple','adreno','mali','powervr','xclipse','intel','nvidia','amd','software','other','none']
 export const devices=['phone','tablet','desktop']
@@ -12,6 +13,12 @@ export const times=['5','10','20','40','80','more']
 export const rates=['0','10','15','20','25','30','35','40','45','50','55']
 export const cities=['manhattan','sunset']
 export const rated=30
+// What a page held on the graphics card when that half minute was up (kind
+// `held`): the megabytes of buffers, textures and renderbuffers it had asked
+// for (render/held.js), in bands named by their lower edge, with the city.
+// The same band goes in the page's note that it is alive (alive.js), so a
+// page the browser ended is counted with what it held.
+export {helds}
 // Where Auto chose its own start (graphics.js): from the step kept in this
 // browser, from a measure that started lower, or one that left the top.
 export const starts=['kept','lower','top']
@@ -144,8 +151,10 @@ export function refusal(reason){
 // normally costs two requests: one at the first frame, one at the first
 // input. A failure goes out at once, and a page left while loading sends
 // what it reached as it is hidden.
+// life: the page's note that it is alive, and what the note before it told
+// (alive.js).
 export function tally({send,allowed=()=>true,device='desktop',city=null,now=()=>performance.now(),
-  sight=()=>'seen'}){
+  sight=()=>'seen',life=null}){
   const reached=new Set(),seen=new Set()
   // The phase the load is in, since when, and the time each has taken; the
   // time before this tally, the page's own script, is download.
@@ -156,6 +165,9 @@ export function tally({send,allowed=()=>true,device='desktop',city=null,now=()=>
   let gpu='none',queue=[],pending=false
   // Drawn frames of play and the seconds they took, until the rate is sent.
   let frames=0,seconds=0,busy=0,rate=cities.includes(city),start=null,split=null,view=null,viewKind='view'
+  // What to ask for the bytes the page holds on the graphics card, once
+  // there is a renderer.
+  let held=null
   // The early arm this page drew, if it drew one, and whether the GPU
   // family is known.
   let arm=null,known=false
@@ -197,11 +209,16 @@ export function tally({send,allowed=()=>true,device='desktop',city=null,now=()=>
     gpu(gl){
       gpu=family(gl)
       if(!known&&arm)early('chosen')
+      // The page before this one in the tab, ended by the browser: in a
+      // request of its own, as above.
+      if(!known&&life?.died&&allowed())send({version:1,device,gpu,events:[['died',life.died]]})
       known=true
     },
     stage(name){
       if(reached.has(name)||!stages.includes(name))return
       reached.add(name)
+      if(name==='failed')life?.end()
+      else life?.stage(name)
       add('stage',name,urgent.has(name))
       if(name==='world')early('world')
       if(name==='frame'){
@@ -311,6 +328,14 @@ export function tally({send,allowed=()=>true,device='desktop',city=null,now=()=>
       back=true
       send({version:1,device,gpu,events:[['loss',where+' '+city+' restored']]})
     },
+    // read: the bytes the page holds on the graphics card (render/held.js).
+    // Their band is sent with the rate, in a request of its own for the
+    // same reason, and kept in the note that the page is alive.
+    holds(read){
+      if(typeof read!=='function')return
+      held=read
+      life?.holds?.(read)
+    },
     // How Auto started, if it chose: sent with the rate, in a request of
     // its own after it, as the rate and that start together.
     started(how){if(starts.includes(how))start=how},
@@ -358,6 +383,10 @@ export function tally({send,allowed=()=>true,device='desktop',city=null,now=()=>
       // With the rate again, the main thread's average time per frame.
       const own=busies.findLast(edge=>busy/frames>=Number(edge))
       send({version:1,device,gpu,events:[['busy',city+' '+band+' '+own]]})
+      // And what the page holds on the card by now.
+      let size=null
+      try{size=bandOf(held?.())}catch{/* Not told. */}
+      if(size)send({version:1,device,gpu,events:[['held',city+' '+size]]})
     },
     error(error){
       const detail=describe(error)
@@ -373,7 +402,12 @@ export function vitals(){
   const current=!!__PLAY_ORIGIN__&&location.origin===__PLAY_ORIGIN__
   const coarse=matchMedia('(pointer:coarse)').matches
   let shown=-Infinity
+  let store=null
+  try{store=sessionStorage}catch{/* Storage can be refused. */}
+  const note=store?life({store,city:mapName,cities}):null
+  if(note)setInterval(note.beat,beat)
   const report=tally({
+    life:note,
     sight:()=>document.hidden?'hidden':performance.now()-shown<fresh*1000?'back':'seen',
     device:!coarse?'desktop':Math.min(screen.width,screen.height)<600?'phone':'tablet',city:mapName,
     allowed:()=>current&&!navigator.webdriver,
@@ -383,16 +417,24 @@ export function vitals(){
         .catch(()=>{})
     }
   })
+  // What the page before this one came to (alive.js), for the page to hold
+  // less after it (island/spare.js).
+  report.ended=note?.ended??0
   addEventListener('error',e=>report.error(e.error??e.message))
   addEventListener('unhandledrejection',e=>report.error(e.reason))
-  addEventListener('pagehide',()=>{report.hid();report.flush()})
+  addEventListener('pagehide',()=>{note?.hid();report.hid();report.flush()})
+  addEventListener('pageshow',()=>{if(!document.hidden)note?.seen()})
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){report.hid();report.flush()}
-    else shown=performance.now()
+    if(document.hidden){note?.hid();report.hid();report.flush()}
+    else{
+      note?.seen()
+      shown=performance.now()
+    }
   })
   // Hidden before this script ran: opened in a background tab, or put there.
   let before=[]
   try{before=performance.getEntriesByType('visibility-state')}catch{/* Not every browser keeps them. */}
   if(document.visibilityState!=='visible'||before.some(e=>e.name==='hidden'))report.hid()
+  if(document.visibilityState!=='visible')note?.hid()
   return report
 }

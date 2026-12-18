@@ -12,24 +12,29 @@ import {prepare} from '../game/motion/geometry.js'
 import {fit} from '../render/shadows.js'
 import {aerial} from '../render/aerial.js'
 import {perf} from '../perf.js'
-import {TILE} from './format.js'
+import {TILE,decodeBase} from './format.js'
 import {STREET,WATER} from './build.js'
 import {landMask} from './land.js'
 import {Layer,lid,paint} from './build.js'
 import {heightAt} from './scale.js'
 import {landmarks} from './landmarks/index.js'
+import {late} from './landmarks/late.js'
 import {kinds} from './dress/index.js'
 import {grounds} from './ground/index.js'
 import {facadeMaterials} from './facade/materials.js'
 import {pools} from './perf/pool.js'
 import {BATCH,shed,trickle} from '../render/trickle.js'
 import {bufferOf} from '../render/pad.js'
+import {free,sent as discard} from '../render/free.js'
+import {gate} from '../gate.js'
 import {byQuarter} from '../render/fault.js'
 import {release as letGo} from '../render/release.js'
+import {trim} from '../render/budget.js'
 import {lodsOf,reachOf} from './perf/lods.js'
 import {chunk,CHUNK,SQUARE,CELL as SIDE,bounds,written} from './perf/chunks.js'
 import {runner} from './perf/runs.js'
 import {sure,settled} from './perf/sure.js'
+import {cell,hold} from './perf/cell.js'
 import {fading,FADE} from './perf/fade.js'
 import {REACH as TIER,LOW as TIER_LOW} from './facade/kit.js'
 import {merged} from './perf/merged.js'
@@ -52,8 +57,9 @@ import {keepAir} from './look/keep.js'
 import {CLEAR,FAR} from './landmarks/down-air.js'
 import {dockPrint} from '../world/river/dock/press.js'
 import {pack} from '../render/pack.js'
-import {pool,hiring} from './pool.js'
+import {pool,hiring,regrowth} from './pool.js'
 import {asks} from './asks.js'
+import {surplus,through,KEEP} from './spare.js'
 
 const path = name => new URL(name,location.href.replace(/[?#].*$/,'').replace(/[^/]*$/,'')+'island/')
 
@@ -96,10 +102,37 @@ export const LOOKAHEAD = 2.5, AHEAD_MAX = 640, BEHIND = 250
 // A far region within this of the player is drawn building by building in
 // full outline; farther regions as plain boxes, a building each.
 export const FAR_FULL = {high:2400,low:1300}, FAR_LINGER = 300
+// A phone's one worker builds the whole island's boxes while the page makes
+// its grounds and landmarks, and can take none of them until those are
+// made: no more than this many bytes of them are on their way to it at
+// once (worker.js), three times the largest region's. The worker waits
+// with the rest, so the more this holds back the later the tiles begin.
+export const FAR_WAY = 24*2**20
+// What a far region should do at distance d: 'full' (ask for its full
+// outline), 'boxes' (go back to its boxes), 'stay' (it is wanted in full
+// again before the boxes it went back for have come) or nothing. region:
+// {state, back}: state from when its full outline is asked for, back while
+// its boxes are on their way.
+export function outline(d,region,low) {
+  const near = low ? FAR_FULL.low : FAR_FULL.high
+  if (d <= near) return !region.state ? 'full' : region.back ? 'stay' : null
+  return d > near+FAR_LINGER && region.state && !region.back ? 'boxes' : null
+}
 // A tile joins the scene over a few frames: this many milliseconds of its
 // colliders a frame, and this many bytes of its buffers sent to the card.
 // A tile within URGENT metres of the player takes four times that.
 export const ARRIVE_MS = 3, SEND_BYTES = {high:3e6,low:1.2e6}, URGENT = 120
+// What the workers have built waits on the page for those frames. No more
+// than this many bytes of it wait or are being built: with that much
+// there, the workers leave the tiles' jobs in the queue until the frames
+// have caught up, and take what else is asked of them. Several answers'
+// worth, where a page that keeps its frames holds one or two. Base tiles,
+// which the load waits for and the frames take first, have half as much
+// to themselves whatever their richer layers hold: those never stand in
+// a base tile's way. An answer not yet built is counted as the last of
+// its kind were, so the most there is at once is half as much again,
+// give or take what those being built turn out to be.
+export const WAITING = {high:64*2**20,low:32*2**20}
 // The close shadow map is a box round the place it was baked at: 90 m
 // below it to 60 m above. Once the player is this far below that place, or
 // this far above it, the close map alone is baked again at their height
@@ -152,7 +185,9 @@ const air = keepAir([
 // A phone (the low tier) builds with two workers, not three: each holds its
 // own plan, far data and building heap, some 160 MB of the page's memory.
 // It loads with one, and lets it go before the traffic is made; both
-// start once play has begun (regrow below).
+// start once play has begun (regrow below). An iPhone or iPad starts one
+// only (ctx.single): its browser ends a page that holds much more than the
+// city it has drawn, and did within a second or two of the second starting.
 function staff(low) {
   const cores = typeof navigator === 'undefined' ? 2 : navigator.hardwareConcurrency || 2
   const workers = Math.max(1,Math.min(low ? 2 : 3,cores-1))
@@ -180,12 +215,16 @@ const unpack = parcel => {
   return u(parcel)
 }
 
-// A geometry's sources are let go once they are on the graphics card.
-function discard() { this.array = null }
+// A geometry's sources are let go once they are on the graphics card. They
+// came from a worker, each array the whole of a store that nothing else
+// holds: the bytes go back at that moment, not at the collector's (render/free.js).
 function release(geometry) {
   for (const a of Object.values(geometry.attributes)) bufferOf(a).onUpload(discard)
   geometry.index?.onUpload(discard)
 }
+// The arrays of a worker's geometry that has been copied from and is not
+// drawn itself.
+const emptied = geometry => { for (const a of [geometry.index,...Object.values(geometry.attributes)]) if (a) free(bufferOf(a).array) }
 
 export async function island(ctx,progress) {
   const began = perf.now()
@@ -225,6 +264,9 @@ export async function island(ctx,progress) {
   const {grid,bands} = index
   const low = !!ctx.low
   const reach = low ? REACH.low : REACH.high
+  // The bytes the streamed city may hold on the card before it lets spare
+  // parts go (spare.js). Without one it keeps all that lingers.
+  const room = ctx.room > 0 ? ctx.room : Infinity
   // Whether this page started its workers with it and asks them for its
   // first jobs before its own stages (perf/early.js): then the workers it
   // hired (above); else they are made after the materials, as they were.
@@ -237,9 +279,9 @@ export async function island(ctx,progress) {
   // The far outlines, by regions of eight by eight tiles (below).
   const regions = [], regionRows = Math.ceil(grid.rows/8)
   for (let i = grid.i0; i < grid.i0+grid.cols; i += 8) for (let j = grid.j0; j < grid.j0+grid.rows; j += 8)
-    regions.push({cells:[i,i+8,j,j+8],box:[i*TILE,j*TILE,(i+8)*TILE,(j+8)*TILE],simple:null,full:null,state:null})
+    regions.push({cells:[i,i+8,j,j+8],box:[i*TILE,j*TILE,(i+8)*TILE,(j+8)*TILE],simple:null,full:null,state:null,back:null})
   // The messages to the workers, the same ahead and when needed.
-  const ask = asks({index,path,low,pads:!!ctx.pads})
+  const ask = asks({index,path,low,pads:!!ctx.pads,paced:low ? FAR_WAY : 0})
   const span = (r,p) => Math.hypot(Math.max(r.box[0]-p.x,0,p.x-r.box[2]),Math.max(r.box[1]-p.z,0,p.z-r.box[3]))
   // How far a tile is from p, across the ground.
   const distance = (i,j,p) => {
@@ -504,7 +546,9 @@ export async function island(ctx,progress) {
     }
   }
   // Landmarks: built once; the far silhouette stands until the tile
-  // holding the landmark comes near.
+  // holding the landmark comes near. The near model of a late one
+  // (landmarks/late.js) is not kept from this build: `raise` builds it again
+  // when its tile is asked for.
   const standing = new Map()
   let start = null
   for (const [k,l] of landmarks.entries()) {
@@ -514,8 +558,10 @@ export async function island(ctx,progress) {
     harbour(r)
     for (const rings of r.land ?? []) beyond.push(rings)
     for (const c of r.live ?? []) still.push(c)
-    const entry = {id:l.id,near:(r.near ?? []).map(i => place(i,'Island landmark · '+l.id)),
+    const wait = late(l.id,r.near ?? [],CHUNK.triangles)
+    const entry = {id:l.id,near:wait ? [] : (r.near ?? []).map(i => place(i,'Island landmark · '+l.id)),
       far:(r.far ?? []).map(i => place(i,'Island landmark far · '+l.id)),colliders:r.colliders ?? []}
+    if (wait) Object.assign(entry,{late:l,up:false,bytes:0,parts:[],first:null})
     for (const o of entry.far) scene.add(o)
     // The near model waits in the scene, hidden: it reaches the card and
     // its programs are compiled while loading, not when its tile arrives.
@@ -535,10 +581,11 @@ export async function island(ctx,progress) {
   await ctx.warm?.()
 
   // The far outlines, by regions of eight by eight tiles: every region as
-  // plain boxes at once, and those round the player in full outline as
-  // they come within FAR_FULL. One worker keeps the far data.
+  // plain boxes at once, and those round the player in full outline, in
+  // place of their boxes, as they come within FAR_FULL. One worker keeps
+  // the far data.
   const regionOf = cells => regions.find(r => r.cells.every((v,k) => v === cells[k]))
-  let regionsDone = 0, farBytes = 0, nearBytes = 0
+  let regionsDone = 0, farBytes = 0, nearBytes = 0, extraBytes = 0
   const towers = []
   // A far region's walls, its roofs riding along; one thing to show,
   // hide and let go. spans: where each tile's blocks lie in the two
@@ -594,15 +641,30 @@ export async function island(ctx,progress) {
     // hidden only in its own shader, and the bake must stay cheap.
     if (r.walls || r.decks) {
       const region = regionOf(r.region)
-      region.simple = farMesh(r,'Island far · boxes')
-      farBytes += region.simple.userData.bytes
-      region.simple.visible = !region.full
-      // To the card at once, so the page does not hold the island's arrays while it loads.
-      ctx.send(region.simple.userData.parts.map(part => part.mesh))
+      // One already in full outline has no boxes under it (`unbox`).
+      if (!region.full) box(region,r)
     }
     regionsDone++
     progress?.(.34+.08*regionsDone/regions.length)
   }})
+  // A region's boxes, from a worker's answer.
+  function box(region,r) {
+    unbox(region)
+    region.simple = farMesh(r,'Island far · boxes')
+    farBytes += region.simple.userData.bytes
+    // To the card at once, so the page does not hold the island's arrays while it loads.
+    ctx.send(region.simple.userData.parts.map(part => part.mesh))
+  }
+  // Under a region's full outline its boxes are never drawn, and they are
+  // nearly as many bytes: they leave the card, and a worker builds them
+  // again when the region goes back to them (`plain`).
+  function unbox(region) {
+    if (!region.simple) return
+    scene.remove(region.simple)
+    region.simple.userData.dispose()
+    farBytes -= region.simple.userData.bytes
+    region.simple = null
+  }
   // A full region's index without the blocks of the tiles that stand near:
   // those are hidden in the shader anyway and need not be sent to it.
   function uncover(region) {
@@ -633,10 +695,9 @@ export async function island(ctx,progress) {
   }
   // Regions near the player in full outline; let go again well past.
   function farPlan(p) {
-    const near = low ? FAR_FULL.low : FAR_FULL.high
     for (const region of regions) {
-      const d = Math.min(span(region,p),span(region,ahead))
-      if (d <= near && !region.state) {
+      const turn = outline(Math.min(span(region,p),span(region,ahead)),region,low)
+      if (turn === 'full') {
         region.state = 'loading'
         shop.run(ask.far([region]),{pin:0,priority:() => REACH.high+span(region,player),part:({parcel}) => {
           const r = unpack(parcel)
@@ -647,24 +708,52 @@ export async function island(ctx,progress) {
           ctx.send(region.full.userData.parts.map(part => part.mesh))
           farBytes += region.full.userData.bytes
           region.state = 'shown'
-          if (region.simple) region.simple.visible = false
+          unbox(region)
         }}).catch(() => { if (region.state === 'loading') region.state = null })
-      } else if (d > near+FAR_LINGER && region.state) {
-        if (region.full) {
-          scene.remove(region.full)
-          region.full.userData.dispose()
-          farBytes -= region.full.userData.bytes
-          region.full = null
-        }
-        region.state = null
-        if (region.simple) region.simple.visible = true
-      }
+      } else if (turn === 'boxes') plain(region)
+      // The boxes on their way are not wanted: the outline never left.
+      else if (turn === 'stay') region.back = null
     }
+  }
+  // A region back to its boxes. One in full outline holds none: a worker
+  // builds them again, and the outline stands until they are on the card,
+  // so no frame is without the region. If they cannot be built it stands
+  // on, and the plan after it asks again.
+  function plain(region) {
+    if (!region.full) { region.state = null; return }
+    const asked = region.back = {}
+    let boxes = null
+    shop.run(ask.far([region],true,false),{pin:0,priority:() => REACH.high+span(region,player),part:({parcel}) => {
+      if (region.back !== asked) return
+      const r = unpack(parcel)
+      if (r.walls || r.decks) boxes = r
+    }}).then(() => {
+      if (region.back !== asked) return
+      if (boxes) box(region,boxes)
+      scene.remove(region.full)
+      region.full.userData.dispose()
+      farBytes -= region.full.userData.bytes
+      region.full = null
+      region.state = null
+    }).catch(() => {}).then(() => { if (region.back === asked) region.back = null })
   }
 
   // Near tiles.
   const entries = new Map(index.tiles.map(e => [e[0]+','+e[1],e]))
   const tiles = new Map(), arrived = [], finer = []
+  // The bytes of the workers' answers that wait in those two, or are on
+  // their way to the card, are counted (WAITING) from when a worker takes
+  // the job until the answer's owner, a tile or a job of its richer
+  // layers, has sent it on or let it go: repaid(owner) then gives them
+  // back. Base tiles are counted in both, and wait for room in bases only.
+  const inbox = gate(low ? WAITING.low : WAITING.high)
+  const bases = gate((low ? WAITING.low : WAITING.high)/2,inbox)
+  const repaid = owner => {
+    const done = owner?.spent
+    if (!done) return
+    owner.spent = null
+    done()
+  }
   const cells = new Map()
   const cellKey = (i,j) => (i+32768)*65536+(j+32768)
   let nextId = 1 << 26, version = 0
@@ -678,12 +767,17 @@ export async function island(ctx,progress) {
   // its buildings as its colliders (perf/sure.js), until it is let go.
   const keep = sure({
     build:tile => shop.run(ask.tile(entries.get(tile.key)),
-      {priority:() => rank(tile.i,tile.j)}),
+      {priority:() => rank(tile.i,tile.j),gate:bases}).then(data => {
+      // One let go meanwhile is left alone (perf/sure.js): nothing of it waits.
+      if (tiles.get(tile.key) !== tile) data.spent?.()
+      return data
+    }),
     boxes:tile => shop.run(ask.solid(tile.i,tile.j),{priority:() => rank(tile.i,tile.j)})
       .then(({parcel}) => unpack(parcel).shapes),
     live:tile => tiles.get(tile.key) === tile,
     arrived(tile,data) {
       tile.data = data
+      tile.spent = data.spent
       tile.state = 'arrived'
       arrived.push(tile)
     },
@@ -700,6 +794,8 @@ export async function island(ctx,progress) {
     const tile = {i,j,key,state:'loading',meshes:[],shapes:[],cells:[],extra:{},parts:[]}
     tiles.set(key,tile)
     keep.ask(tile)
+    // Its late landmarks' near models are built while it is on its way.
+    for (const l of standing.get(key) ?? []) if (l.late) raising.push([tile,l])
   }
   // A tile whose arrival threw: what it left half done is taken back, and
   // it is treated as a build that failed.
@@ -746,6 +842,37 @@ export async function island(ctx,progress) {
       yield 'sent'
     }
     if (part) { flush(); yield 'sent' }
+  }
+  // A late landmark's near model (landmarks/late.js), in steps: built as it
+  // was at the start, finished as the scene was then, and sent to the card
+  // hidden. The tile it stands on shows it, and takes it down with itself
+  // (`evict`); until it is shown the far silhouette stands, as ever.
+  const raising = [], raised = new Set()
+  function* raise(l) {
+    const items = l.late.build({...api,again:true}).near
+    yield
+    l.near = items.map(i => place(i,'Island landmark · '+l.id))
+    for (const o of l.near) { o.visible = false; scene.add(o) }
+    // The light setting packs what is made the city's way and sheds the
+    // arrays of what is only drawn, as it does for the whole scene at the
+    // start (render/pack.js, render/trickle.js).
+    if (low) {
+      pack(ctx,{loose:true,meshes:l.near})
+      for (const o of l.near) shed(o,{pads:ctx.pads})
+    }
+    // Its place in the drawing order, worked out with its vertices at hand.
+    l.first = foremost([l.near])
+    l.bytes = l.near.reduce((n,o) => n+bytesOf(o.geometry),0)
+    yield
+    yield* sendAll(l.near,l.parts)
+    l.up = true
+    raised.add(l)
+  }
+  function lower(l) {
+    for (const o of l.near) { scene.remove(o); o.geometry.dispose() }
+    discardParts(l)
+    raised.delete(l)
+    Object.assign(l,{near:[],up:false,bytes:0,first:null})
   }
   // A layer's mesh, hidden, in a list. Where the worker sorted the layer
   // into squares (perf/chunks.js) it draws only those in reach and view.
@@ -858,6 +985,12 @@ export async function island(ctx,progress) {
     for (const l of here) for (const c of l.colliders) admit(tile,c)
     curb(tile)
     yield
+    // A late landmark's near model, if no frame was free to build it while
+    // the tile was on its way. Either way it is the tile's from here on.
+    for (const l of here) if (l.late) {
+      if (!l.up) yield* raise(l)
+      tile.bytes += l.bytes
+    }
     const staged = []
     for (const [g,m,name] of [[r.solid,material.solid,'trim'],[r.shade,unseen,'shade']]) {
       if (!g) continue
@@ -889,7 +1022,11 @@ export async function island(ctx,progress) {
     // The shell is only ever seen by the wide shadow map (wideCasters).
     if (tile.shade) tile.shade.visible = false
     tile.casts = tile.meshes.filter(m => m.castShadow)
-    for (const [name,g] of [['walls',r.walls],['roofs',r.decks],['road',r.road]]) if (one[name].add(tile.key,g)) tile.bytes += bytesOf(g)
+    for (const [name,g] of [['walls',r.walls],['roofs',r.decks],['road',r.road]]) {
+      if (one[name].add(tile.key,g)) tile.bytes += bytesOf(g)
+      // The one mesh of its material holds its own copy (perf/merged.js).
+      if (g) emptied(g)
+    }
     tile.quays = r.quays
     for (const [name,g] of Object.entries(r.quays ?? {})) for (const part of Array.isArray(g) ? g : [{geometry:g}]) if (part.geometry) tile.bytes += bytesOf(part.geometry)
     quays(tile,player)
@@ -965,29 +1102,42 @@ export async function island(ctx,progress) {
           steps = arriveExtra(tile,job)
           arriving = {tile,steps,base:false,job}
           continue
+        } else if (raising.length) {
+          // A landmark's near model, ahead of its tile: only in a frame with
+          // nothing else to bring in.
+          const [owner,l] = raising.shift()
+          if (tiles.get(owner.key) === owner && !l.up) arriving = {tile:owner,steps:raise(l),base:false,landmark:l}
+          continue
         } else return
         arriving = {tile,steps,base:true}
       }
       const {tile} = arriving
-      if (tiles.get(tile.key) !== tile || !arriving.base && tile.extra[arriving.job.name] !== arriving.job) {
-        arriving.steps.return()
+      // Whatever becomes of it, its answer waits no more.
+      const over = () => {
+        repaid(arriving.base ? tile : arriving.job)
         arriving = null
+      }
+      if (tiles.get(tile.key) !== tile || arriving.job && tile.extra[arriving.job.name] !== arriving.job) {
+        arriving.steps.return()
+        over()
         continue
       }
       let done = true, value
       try { ({done,value} = arriving.steps.next()) } catch (error) {
         // What arrived could not be put in the scene.
         if (arriving.base) spoiled(tile,error)
+        // The tile builds it again as it arrives, and is spoiled if that fails too.
+        else if (arriving.landmark) lower(arriving.landmark)
         else {
           console.warn('Island tile '+tile.key+', '+arriving.job.name+' layers: '+String(error?.message ?? error))
           arriving.job.state = 'failed'
         }
-        arriving = null
+        over()
         return
       }
       if (done) {
         if (arriving.base) shown++
-        arriving = null
+        over()
         return
       }
       // A tile the player is about to reach does not wait for the frame after.
@@ -999,7 +1149,7 @@ export async function island(ctx,progress) {
   function show(tile) {
     if (tiles.get(tile.key) !== tile) return
     tile.state = 'arriving'
-    try { for (const step of arrive(tile)) void step } catch (error) { spoiled(tile,error) }
+    try { for (const step of arrive(tile)) void step } catch (error) { spoiled(tile,error) } finally { repaid(tile) }
   }
   // On a phone, while loading, each tile's richer layers go to the card as
   // they come, one a turn. Left for the frames after the first, every one
@@ -1011,7 +1161,7 @@ export async function island(ctx,progress) {
     try { for (const step of arriveExtra(tile,job)) void step } catch (error) {
       console.warn('Island tile '+tile.key+', '+job.name+' layers: '+String(error?.message ?? error))
       job.state = 'failed'
-    }
+    } finally { repaid(job) }
   }
   // A tile's richer layers (EXTRAS), each asked for once the tile is shown
   // and near enough; after every base tile in the queue, the mid tier
@@ -1019,10 +1169,11 @@ export async function island(ctx,progress) {
   function requestExtra(tile,name) {
     const job = tile.extra[name] = {name,state:'loading',meshes:[],parts:[],url:String(path(entries.get(tile.key)[2]))}
     shop.run(ask.tile(entries.get(tile.key),name),
-      {priority:() => rank(tile.i,tile.j)+REACH.high+LINGER+(name === 'fine' ? 200 : 0)}).then(data => {
+      {priority:() => rank(tile.i,tile.j)+REACH.high+LINGER+(name === 'fine' ? 200 : 0),gate:inbox,like:name}).then(data => {
       // A result for a tile that has left, or let these layers go, is dropped.
-      if (tiles.get(tile.key) !== tile || tile.extra[name] !== job) return
+      if (tiles.get(tile.key) !== tile || tile.extra[name] !== job) { data.spent?.(); return }
       job.data = data
+      job.spent = data.spent
       job.state = 'arrived'
       finer.push([tile,job])
     },() => { if (tile.extra[name] === job) tile.extra[name] = null })
@@ -1034,7 +1185,11 @@ export async function island(ctx,progress) {
     job.data = null
     yield
     const staged = []
-    for (const l of r.layers ?? []) staged.push(...layerMeshes(l,'Island '+tile.key+' · '+l.name+' ('+job.name+')'))
+    let bytes = 0
+    for (const l of r.layers ?? []) {
+      if (l.geometry) bytes += bytesOf(l.geometry)
+      staged.push(...layerMeshes(l,'Island '+tile.key+' · '+l.name+' ('+job.name+')'))
+    }
     let kept = false
     try {
       yield* sendAll(staged,job.parts)
@@ -1047,6 +1202,8 @@ export async function island(ctx,progress) {
         if (m.castShadow) tile.casts.push(m)
       }
       job.state = 'shown'
+      job.bytes = bytes
+      extraBytes += bytes
       kept = true
     } finally {
       // Let go while its buffers were on their way.
@@ -1056,12 +1213,22 @@ export async function island(ctx,progress) {
       }
     }
   }
+  // A job's answer that waits for its frames is let go with the job.
+  function unqueue(job) {
+    const at = finer.findIndex(f => f[1] === job)
+    if (at >= 0) finer.splice(at,1)
+    job.data = null
+    repaid(job)
+  }
   function dropExtra(tile,name) {
     const job = tile.extra[name]
     tile.extra[name] = null
     if (!job) return
+    unqueue(job)
     if (job.state === 'loading') shop.drop(m => m.detail === name && m.url === job.url)
     if (!job.meshes.length) return
+    extraBytes -= job.bytes ?? 0
+    job.bytes = 0
     const gone = new Set(job.meshes)
     tile.meshes = tile.meshes.filter(m => !gone.has(m))
     if (tile.casts) tile.casts = tile.casts.filter(m => !gone.has(m))
@@ -1095,33 +1262,30 @@ export async function island(ctx,progress) {
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
       const key = cellKey(i,j)
       let bucket = cells.get(key)
-      if (!bucket) cells.set(key,bucket = {shapes:[],at:new Float32Array(6*8)})
+      if (!bucket) cells.set(key,bucket = cell())
       hold(bucket,shape)
       owner.cells.push(key)
     }
   }
-  // A cell keeps its shapes' bounds side by side (a touch wide, for the
-  // rounding), so a query reads a few numbers a shape and hands on only
-  // the shapes in the box it asks about.
-  function hold(bucket,shape) {
-    const n = bucket.shapes.push(shape)-1
-    if (6*n+6 > bucket.at.length) {
-      const wider = new Float32Array(bucket.at.length*2)
-      wider.set(bucket.at)
-      bucket.at = wider
-    }
-    const at = bucket.at, k = 6*n
-    at[k] = shape.minX-.01; at[k+1] = shape.maxX+.01
-    at[k+2] = shape.minZ-.01; at[k+3] = shape.maxZ+.01
-    at[k+4] = shape.minY-.01; at[k+5] = shape.maxY+.01
-  }
   function evict(tile) {
     tiles.delete(tile.key)
+    // The near models built for it go with it, however far it had come.
+    for (const l of standing.get(tile.key) ?? []) if (l.late) lower(l)
     for (const [name,job] of Object.entries(tile.extra)) {
       if (job?.state === 'loading') shop.drop(m => m.detail === name && m.url === job.url)
-      if (job) discardParts(job)
+      if (job) {
+        unqueue(job)
+        discardParts(job)
+        extraBytes -= job.bytes ?? 0
+        job.bytes = 0
+      }
     }
     tile.extra = {}
+    // Its own answer too, if it waits: not kept until its turn would come.
+    const at = arrived.indexOf(tile)
+    if (at >= 0) arrived.splice(at,1)
+    tile.data = null
+    repaid(tile)
     // A tile caught on its way in has colliders and hidden meshes to take
     // back; one that could not be built, the far boxes that kept it solid.
     const whole = tile.state === 'shown'
@@ -1262,7 +1426,35 @@ export async function island(ctx,progress) {
       if (tile.state !== 'shown') evict(tile)
       else if (!tile.leaving) { tile.leaving = true; leaving.push(tile) }
     }
+    if (room < Infinity) trimTo(p)
   }
+  // Over its room, the city lets spare parts go (spare.js): what it holds
+  // past the distance each is asked for at, a tile's richer layers before
+  // tiles. A tile on its way out is counted as gone. A far region in full
+  // outline is not spare: its boxes, nearly as many bytes, would have to be
+  // built and sent again to take its place (`plain`).
+  let weighed = 0
+  function trimTo(p) {
+    let held = weighed = nearBytes+extraBytes+farBytes
+    for (const tile of leaving) if (tiles.get(tile.key) === tile) held -= bytesIn(tile)
+    if (held <= room) return
+    const spares = []
+    for (const tile of tiles.values()) {
+      if (tile.state !== 'shown' || tile.leaving) continue
+      const d = distance(tile.i,tile.j,p), whole = through(need(tile.i,tile.j),reach,LINGER)
+      if (whole !== null) { spares.push({through:whole,bytes:bytesIn(tile),seen:true,tile}); continue }
+      for (const [name,at,linger] of EXTRAS) {
+        const job = tile.extra[name], t = job?.state === 'shown' ? through(d,low ? at.low : at.high,linger) : null
+        if (t !== null) spares.push({through:t,bytes:job.bytes,tile,name})
+      }
+    }
+    for (const {tile,name} of surplus(spares,held-room)) {
+      if (name) dropExtra(tile,name)
+      else { tile.leaving = tile.spared = true; leaving.push(tile) }
+    }
+  }
+  // A shown tile's bytes on the card, its richer layers with it.
+  const bytesIn = tile => (tile.bytes ?? 0)+Object.values(tile.extra).reduce((n,job) => n+(job?.bytes ?? 0),0)
   // Tiles to take down, a couple of milliseconds a frame.
   const leaving = []
   function depart(ms) {
@@ -1270,8 +1462,8 @@ export async function island(ctx,progress) {
     for (let n = leaving.length; n > 0; n--) {
       const tile = leaving.shift()
       // Still gone? The player may have turned back.
-      if (tiles.get(tile.key) !== tile || need(tile.i,tile.j) <= reach+LINGER) {
-        tile.leaving = false
+      if (tiles.get(tile.key) !== tile || need(tile.i,tile.j) <= reach+(tile.spared ? KEEP : LINGER)) {
+        tile.leaving = tile.spared = false
         if (tiles.get(tile.key) === tile && tile.state === 'shown') cover(tile,true)
         continue
       }
@@ -1359,6 +1551,12 @@ export async function island(ctx,progress) {
   const [bx0,bz0,bx1,bz1] = index.bounds
   ctx.edges = [['x',bx0-500,1],['x',bx1+500,-1],['z',bz0-700,1],['z',bz1+700,-1]]
   ctx.towers = towers
+  // The land's outline and the parks for the big map, read from the land
+  // file when the map first opens (routes/atlas.js).
+  ctx.basemap = () => fetch(path(index.files.base)).then(r => {
+    if (!r.ok) throw new Error(r.status+' '+index.files.base)
+    return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  }).then(decodeBase)
   // Its canyons stand about twice as tall as the city's and its falls are
   // longer and slower (no dive held): the shade looks further down a fall,
   // takes towers lower over the body, counts a slower drop as a long one,
@@ -1404,6 +1602,7 @@ export async function island(ctx,progress) {
   // streets' traffic is made: a fresh one rebuilds what it held (the far
   // data, the plan, its building heap) once play has begun, when the page
   // holds less.
+  let stayed = false
   if (low) {
     const left = () => regions.filter(r => r.state === 'loading').length+finer.length
     const before = Math.max(1,left())
@@ -1412,7 +1611,7 @@ export async function island(ctx,progress) {
       showFiner()
       await step(.66+.1*Math.max(0,1-left()/before))
     }
-    shop.retire()
+    stayed = !shop.retire()
   }
   islandTraffic(ctx,streets)
   await progress?.(.78)
@@ -1426,6 +1625,9 @@ export async function island(ctx,progress) {
     await step(.81+.11*(1-regions.filter(r => r.state === 'loading').length/Math.max(1,outlining)))
   }
   await progress?.(.92)
+  // A worker that still had work then is let go as soon as it has none:
+  // now, or in the first seconds of play (regrowth).
+  if (stayed) stayed = !shop.retire()
   perf.span('island tiles',began)
   let summit = null
   for (const tile of tiles.values()) for (const s of tile.shapes) {
@@ -1441,22 +1643,17 @@ export async function island(ctx,progress) {
   let frameWork = 0
   // A phone's workers start again (see retire above) one at a time, a few
   // seconds apart, once play has begun.
-  let regrowAt = low ? Infinity : null
-  function regrow() {
-    const now = performance.now()
-    if (regrowAt === Infinity) regrowAt = now+GROW_AFTER
-    if (now < regrowAt) return
-    if (shop.grow(true)) regrowAt = null
-    else regrowAt = now+GROW_AFTER
-  }
+  let regrow = low ? regrowth(shop,GROW_AFTER,ctx.single ? 1 : Infinity,stayed) : null
   ctx.island = {index,tiles,shop,get pending() { return shop.pending()+arrived.length+finer.length+(arriving ? 1 : 0) },
     get work() { return frameWork }, get bakes() { return bakes }, get shown() { return shown },
-    get bytes() { return {near:nearBytes,far:farBytes} }, get held() { return tiles.size }, ahead, velocity,
+    get bytes() { return {near:nearBytes,far:farBytes,extra:extraBytes,room} }, get held() { return tiles.size }, ahead, velocity,
+    // The bytes of answers that wait or are being built, and base tiles' part of them.
+    get inbox() { return {bytes:inbox.held,bases:bases.held} },
     get props() { return props.stats() },
     plan:() => plan(player)}
   ctx.tick((t,dt,cam,p) => {
     if (!p) return
-    if (regrowAt !== null) regrow()
+    if (regrow?.(performance.now())) regrow = null
     const began = performance.now()
     player.copy(p)
     // The player's motion, smoothed, and where it leads.
@@ -1470,6 +1667,8 @@ export async function island(ctx,progress) {
     ahead.copy(velocity).setY(0).multiplyScalar(LOOKAHEAD).clampLength(0,AHEAD_MAX).add(p)
     if (cam) { cam.getWorldDirection(facing); facing.y = 0; facing.normalize() }
     if (player.distanceToSquared(planned) > REPLAN*REPLAN || ahead.distanceToSquared(plannedAhead) > 48*48) plan(player)
+    // What has arrived since the plan may have filled the city's room.
+    else if (nearBytes+extraBytes+farBytes > Math.max(room,weighed)) trimTo(player)
     if (player.distanceToSquared(shownFrom) > RESHOW*RESHOW) reshow(player)
     // Tiles join the scene a little a frame.
     const before = version
@@ -1507,8 +1706,13 @@ export async function island(ctx,progress) {
   chunk(scene,cutting)
   // A landmark goes first while the viewer stands at it (perf/order.js):
   // worked out here, cut as it will be drawn and with its vertices at hand.
-  const landmarksFirst = foremost([...standing.values()].flat().map(l => l.near))
-  ctx.tick((t,dt,camera) => { if (camera) landmarksFirst(camera.position) })
+  // A late landmark has its own, from when it was last built (`raise`).
+  const landmarksFirst = foremost([...standing.values()].flat().filter(l => !l.late).map(l => l.near))
+  ctx.tick((t,dt,camera) => {
+    if (!camera) return
+    landmarksFirst(camera.position)
+    for (const l of raised) l.first(camera.position)
+  })
   // A development view of the collision, only with ?hits=1 in the address.
   if (/[?&]hits=1(&|$)/.test(location.search)) {
     const statics = ctx.shapes.map((s,k) => prepare({},s,k,false))
@@ -1522,6 +1726,8 @@ export async function island(ctx,progress) {
   // the first frame (render/trickle.js).
   // Its painted atlases and pictures are let go as they reach it, as the
   // city's are (render/release.js); its meshes keep their own release.
+  // On every setting they are first cut to their shares (render/budget.js).
+  trim(ctx,scene)
   if (low) letGo(ctx,scene,{meshes:false})
   // And the vertex arrays of what is only drawn (render/trickle.js).
   if (low) shed(scene,{pads:ctx.pads})

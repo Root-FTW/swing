@@ -1,12 +1,12 @@
-// The pause menu's card: Restart and the Leaderboard side by side, with a
-// place for a panel the game may offer, the settings from one list as
+// The pause menu's card: Restart, the Leaderboard, a place for the panel
+// the game offers and the Course Builder side by side, the settings from one list as
 // round switches, and no list of controls.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { markup, SETTINGS, setting, offered } from '../src/game/input/menu.js'
 
-const css = readFileSync(new URL('../src/game/input/controls.css',import.meta.url),'utf8')
+const css = readFileSync(new URL('../src/game/input/controls.css',import.meta.url),'utf8').replaceAll('\r\n','\n')
 const everything = {pulse:true, fullscreen:true}
 const html = markup({signup:true, state:{sound:true, night:false, quality:'auto', assist:true, haptics:true}, device:everything, mode:'touch'})
 // The buttons in the order they come, which is the order focus takes.
@@ -25,10 +25,14 @@ test('the card reads: Resume, the actions, the settings, then Get Updates',()=>{
   const actions = between(html,'class="actions"','class="settings"')
   assert.match(actions,/data-do="reset"[^>]*aria-keyshortcuts="R"[\s\S]*<span>Restart<\/span><kbd>R<\/kbd>/)
   assert.match(actions,/data-do="board"[^>]*aria-keyshortcuts="Tab"[\s\S]*<span>Leaderboard<\/span><kbd>Tab<\/kbd>/)
-  // Make a course stands under them, alone until a linked course gives a way out.
+  // The Course Builder stands with them, last, its mark a few bricks.
+  const first = between(html,'class="actions"','class="actions make"')
+  assert.match(first,/<button class="entry"[\s\S]*data-do="maker" type="button">\s*<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m1\.8 13\.9[^"]*"\/><\/svg><span>Course Builder<\/span>\s*<\/button>\s*<\/div>/)
+  // Under them, a row hidden until a linked course gives a way out.
   const make = between(html,'class="actions make"','class="settings"')
-  assert.match(make,/data-do="maker"[\s\S]*<span>Make a course<\/span>/)
+  assert(!make.includes('data-do="maker"'))
   assert.match(make,/<button data-do="leaveCourse" type="button" hidden>/)
+  assert.match(css,/^\.ink-controls \.actions\.make:not\(:has\(>:not\(\[hidden\]\)\)\) \{display:none\}$/m)
   // On a course they published, its author finds its page here.
   assert.match(make,/<button data-do="ownCourse" type="button" hidden>[\s\S]*<span>Your course<\/span>/)
   // Without SIGNUP=on there is no room for the form.
@@ -90,6 +94,8 @@ test('each setting shows only to the players it is for, where the device can do 
     assert.equal(offered(full,mode,{fullscreen:false}),false)
   }
   assert.equal(offered(full,'touch',{fullscreen:true}),false)
+  // Multiplayer is not a switch here: the count of players opens its panel.
+  assert(!SETTINGS.some(s=>/multiplayer/i.test(s.do+s.name)))
   // One Sound switch for the effects and the music.
   assert.deepEqual(SETTINGS.filter(s=>/sound|music|effects/i.test(s.do)).map(s=>s.do),['toggleSound'])
   // What each player is offered with everything the device can do.
@@ -110,9 +116,21 @@ test('each setting shows only to the players it is for, where the device can do 
 })
 
 test('a panel the game offers has one place, hidden until offered',()=>{
-  // The third action: its name and swatch come from the game (overlay.js offer).
+  // The third action: its name and swatch come from the game (overlay.js
+  // offer). The name is in that panel, with no button of its own.
   const actions = between(html,'class="actions"','class="settings"')
   assert.match(actions,/<button class="entry" type="button" hidden><i class="swatch"><\/i><span><\/span><\/button>/)
+  assert(!html.includes('class="named"'))
+})
+
+test('four actions sit in two rows of two, and in one row on a short wide screen',()=>{
+  const rule = (text, selector) => text.match(new RegExp(selector.replace(/[.[\]="()]/g,'\\$&')+' \\{([^}]+)\\}'))?.[1]
+  assert.match(rule(css,'.ink-controls .actions[data-n="4"]'),/flex-wrap:wrap/)
+  // Half the row each, less the gap between them.
+  assert.match(rule(css,'.ink-controls .actions[data-n="4"] button'),/flex:1 1 calc\(50% - \d+px\)/)
+  // A phone on its side has no height for a second row.
+  const short = css.slice(css.indexOf('@media (max-height:575px) and (min-width:540px)'))
+  assert.match(rule(short,'.ink-controls .actions[data-n="4"]'),/flex-wrap:nowrap/)
 })
 
 test('the settings are round: a disc as wide as it is tall, at least 44 pixels',()=>{
@@ -133,4 +151,32 @@ test('the menu lists no controls: they are on the strip at the start',()=>{
 
 test('pause menu has no promotional footer or outgoing links',()=>{
   for (const card of [html,markup()]) assert.doesNotMatch(card,/<a\b|class="credit"/i)
+})
+
+test('Course Builder reads in full: a long name takes two lines, and the desktop card two by two has room for one',()=>{
+  assert.match(css,/^\.ink-controls \.actions span \{overflow:hidden;text-overflow:ellipsis;white-space:normal;text-wrap:balance\}$/m)
+  const desk = css.slice(css.indexOf('@media (min-width:540px) and (min-height:576px) {'))
+  assert.match(desk.slice(0,desk.indexOf('\n}\n')),/\.ink-controls\.keys \.actions\[data-n="4"\] button \{padding-inline:8px\}/)
+})
+
+test('the leaderboard keeps the pause card\'s place; only a run\'s results stand in the middle',()=>{
+  const race = readFileSync(new URL('../src/game/routes/race.css',import.meta.url),'utf8')
+  const board = '.ink-controls dialog:has(.race:not([hidden]) .board:not([hidden]))'
+  const rules = race.split(board+' {').slice(1).map(r=>r.slice(0,r.indexOf('}')))
+  // On a wide screen the card's own right margin, on a narrow one the
+  // middle, as the card, and on a short wide one the card's right edge.
+  assert.match(css,/margin:auto clamp\(10px,5vw,96px\) auto auto;/)
+  assert.deepEqual(rules,['margin:auto clamp(10px,5vw,96px) auto auto','margin:auto',
+    'margin:auto calc((100% - var(--left) - var(--right) - min(600px,100% - var(--left) - var(--right) - 20px))/2) auto auto'])
+  assert.match(css,/@media \(max-width:720px\) \{\n  \.ink-controls dialog \{margin:auto\}/)
+  assert.match(css,/@media \(max-height:575px\) and \(min-width:540px\) \{\n  \.ink-controls dialog \{width:600px;margin:auto\}/)
+  // The results, in the middle.
+  assert.match(race,/\.ink-controls dialog:has\(\.race:not\(\[hidden\]\)\) \{width:404px;margin:auto\}/)
+})
+
+test('the results keep their height in a scrollable card with no credit footer',()=>{
+  const race = readFileSync(new URL('../src/game/routes/race.css',import.meta.url),'utf8')
+  assert.match(race,/^\.ink-controls \.race \.results:not\(\[hidden\]\) \{flex-shrink:0\}$/m)
+  assert.doesNotMatch(race,/\.credit\b/)
+  assert.match(race,/article\.race:not\(\[hidden\]\) \{[^}]*overflow-y:auto/)
 })
