@@ -3,13 +3,13 @@
 // A finished run goes on the board by itself under the player's name; the
 // card gives the time, the rank and the name, which can be changed in place.
 import './race.css'
-import { icon } from '../input/ink.js'
+import { icon, stubMarkup } from '../input/ink.js'
+import { fill } from '../input/stub.js'
 import { course } from './chosen.js'
 import { time } from './hud.js'
 import { check, reasons, suggest, longest, plain } from './names.js'
 import { typing, tidied, refusal, spun } from './entry.js'
 import { shown, counted, everyone } from './board.js'
-import { form } from '../signup.js'
 import { cityName } from '../../map.js'
 import { css } from '../../player/wardrobe.js'
 
@@ -57,13 +57,12 @@ const markup = title => `
       <button type="button" class="again" data-do="reset">${icon('reset')}<span>Retry</span><kbd>R</kbd></button>
       <button type="button" class="roam" data-do="resume">${icon('play')}<span>Free roam</span><kbd>Esc</kbd></button>
     </footer>
-    ${__SIGNUP__ ? '<div class="news"></div>' : ''}
   </section>
   <section class="board" aria-labelledby="board-title" hidden>
     <header>
       <h2 id="board-title">Leaderboard</h2>
-      ${button('back','Back',marks.back)}
-      <button type="button" class="close" data-do="resume" aria-label="Close leaderboard" hidden>${marks.close}</button>
+      <div class="ways">${button('back','Back',marks.back)}
+      <button type="button" class="close" data-do="resume" aria-label="Close, back to the game" hidden>${marks.close}</button></div>
     </header>
     <p class="everyone" hidden></p>
     ${tabs('full')}
@@ -80,7 +79,8 @@ const markup = title => `
       <button type="button" class="change">Change</button>
       <button type="submit" class="keep" hidden>Save</button>
     </form>
-  </section>`
+  </section>
+  ${stubMarkup(__SIGNUP__)}`
 
 const stale = 'The game has been updated. Reload the page to race for the board. This time is saved on this device.'
 const waiting = 'Couldn’t reach the leaderboard. Your time is kept and goes on the board when it’s back.'
@@ -104,9 +104,9 @@ export function racePanel({host,board:own,view,device,outfits}) {
   const slice = get('.slice'), say = get('.say'), again = get('.again'), trophy = get('.trophy')
   const list = get('.list ol'), state = get('.list .state'), pinned = get('.mine'), scroller = get('.list')
   const unsent = get('.unsent'), count = get('.board .count'), all = get('.board .everyone')
-  // Get Updates, under the buttons, in a build that has it.
-  const signup = __SIGNUP__ ? form('results') : null
-  if (signup) get('.results .news').append(signup.node)
+  // Only the results card can show the optional signup form.
+  const stub = get(':scope > .stub')
+  const signup = __SIGNUP__ ? fill(stub, 'results') : null
   const rename = get('.board .rename'), renameField = rename.elements.name
   let result, data, loading, tab = shown[0], origin = 'menu'
   // Names this browser has had on the board, for a list read before a change.
@@ -273,6 +273,8 @@ export function racePanel({host,board:own,view,device,outfits}) {
     refused = false
     opened = performance.now()
     origin = 'results'
+    host.dataset.from = 'results'
+    if (stub) stub.hidden = false
     get('.where').textContent = where()
     clock.textContent = time(result.time)
     const {previous} = result
@@ -475,12 +477,14 @@ export function racePanel({host,board:own,view,device,outfits}) {
     scroller.scrollTop = own ? own.offsetTop-list.offsetTop-(scroller.clientHeight-own.offsetHeight)/2 : 0
   }
 
-  // `direct`: opened over the game itself, so it closes back to it, with an
-  // X; otherwise Back goes to the menu or the results it came from.
+  // `direct`: opened straight from the game (Tab), with an X back to it in
+  // place of Back, which goes to the menu or the results it came from.
   function openBoard(from=origin,direct=false) {
     origin = from
-    get('.board .back').hidden = direct
+    host.dataset.from = from
     get('.board .close').hidden = !direct
+    get('.board .back').hidden = direct
+    if (stub) stub.hidden = true
     results.hidden = true
     table.hidden = false
     view('race')
@@ -506,6 +510,8 @@ export function racePanel({host,board:own,view,device,outfits}) {
     if (origin === 'results' && result) {
       table.hidden = true
       results.hidden = false
+      // The results' stub, put away for the board, comes back with them.
+      if (stub) stub.hidden = false
       standing()
       paintWho()
       around()

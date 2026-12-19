@@ -103,8 +103,9 @@ test('the Worker names the country on the page alone, and ?country= only off Clo
   assert.equal(told(new Request('https://example.com/'), new URL('https://example.com/')), null)
 })
 
+const src = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8').replaceAll('\r\n','\n')
+
 test('U opens the tuner, nothing else in the game uses it, and a gamepad reaches the pill in the pause menu', () => {
-  const src = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8')
   const controls = src('game/controls.js')
   assert.equal(controls.match(/KeyU/g)?.length, 1)
   assert.match(controls, /KeyU:'openRadio'/)
@@ -117,12 +118,11 @@ test('U opens the tuner, nothing else in the game uses it, and a gamepad reaches
 })
 
 test('the soundtrack is a station beside the radio\'s, and alone where the radio is not offered', () => {
-  const src = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8')
   const radio = src('radio/index.js')
   assert.match(radio, /const SCORE = \{id:'score', name:'Soundtrack', kind:'Swingverse', score:true\}/)
   assert.match(radio, /const list = allowed\(country\(\)\) \? dial\(\) : \[\]/)
   assert.match(radio, /const sources = \[\.\.\.list, SCORE\]/)
-  // The station where the radio is offered, unless the score was chosen.
+  // Start with the local score unless the player has selected a station.
   assert.match(radio, /let tuned = sources\.find\(s => s\.id === read\(\)\) \?\? SCORE/)
   assert.match(radio, /if \(score\) link\.removeAttribute\('href'\)/)
   assert.match(radio, /sound\.soundtrack\(true\)/)
@@ -144,20 +144,41 @@ test('the source holds only the stations in the game, with nothing to strip as i
   assert.doesNotMatch(readFileSync(new URL('../vite.config.js', import.meta.url), 'utf8'), /radio/i)
 })
 
-test('the pill under the map is the radio\'s one control, and the top row has no music button', () => {
-  const src = p => readFileSync(new URL('../src/'+p, import.meta.url), 'utf8')
+test('under the map, as wide as it: an On/Off switch for the radio and the tuner\'s button; the pause menu has the switch too', () => {
   const overlay = src('game/input/overlay.js'), styles = src('game/input/controls.css')+src('game/live.js')
-  assert.doesNotMatch(overlay, /class="music"|data-do="toggleMusic"/)
+  // No music button in the top row.
+  assert.doesNotMatch(overlay, /class="music"/)
   assert.doesNotMatch(styles, /\.music\b/)
   // M is the music's switch, the radio or the soundtrack.
   assert.match(src('game/controls.js'), /KeyM:'toggleMusic'/)
   assert.match(src('main.js'), /toggleMusic\(\)\{sound\.toggleMusic\(\);sync\(\)\}/)
-  // Off, the pill stays, dimmed, as Radio off with its lamp dark, and opening
-  // the tuner from it turns the radio on.
   const radio = src('radio/index.js'), css = src('radio/radio.css')
+  // The switch: a real button, pressed when on, named in words and saying
+  // On or Off on its face, with M as its key.
+  assert.match(radio, /<button type="button" class="radio-switch" aria-pressed="false" aria-keyshortcuts="M">/)
+  assert.match(radio, /onOff\.setAttribute\('aria-pressed',String\(on\)\)/)
+  assert.match(radio, /onOff\.setAttribute\('aria-label',`\$\{name\}: \$\{on \? 'On' : 'Off'\}`\)/)
+  assert.match(radio, /onOff\.querySelector\('span'\)\.textContent = on \? 'On' : 'Off'/)
+  assert.match(radio, /onOff\.addEventListener\('click',e=>\{\n    music\(\)/)
+  // As wide as the map, each button 44 pixels tall, the switch 46 wide,
+  // with a ring round the one the keyboard is on.
+  assert.match(css, /^  width:var\(--map\);$/m)
+  assert.match(css, /\.ink-radio \.radio-bar \{display:flex;align-items:center;gap:2px;width:100%;height:44px;container:radio\/inline-size\}/)
+  // The tuner is placed as the menu's pages are, fixed to the screen: the
+  // bar's container holds no fixed card (it would make it the card's box).
+  assert.doesNotMatch(css.match(/^\.ink-radio \{[^}]+\}/m)[0], /container/)
+  assert.match(css, /\.ink-radio \.radio-tuner \{\n  position:fixed;\n  top:50%;\n  left:50%;/)
+  assert.match(css, /width:min\(380px,calc\(100vw - var\(--left\) - var\(--right\) - 2\*var\(--gx\)\)\)/)
+  assert.doesNotMatch(css, /--edge/)
+  assert.match(css, /\.ink-radio \.radio-bar button \{\n  position:relative;\n  isolation:isolate;\n  height:44px;/)
+  assert.match(css, /\.ink-radio \.radio-switch \{flex:none;width:46px;/)
+  assert.match(css, /\.ink-radio \.radio-bar button:focus-visible::before \{box-shadow:0 0 0 2px var\(--pop\)\}/)
+  // Off, both stay, dimmed, and opening the tuner turns the radio on.
   assert.match(radio, /WORD = \{off:'Off'/)
   assert.match(radio, /on \? tuned\.name : name/)
   assert.match(radio, /if \(!sound\.music\) music\(\)/)
-  assert.match(css, /\[data-status="off"\] \.radio-now \{background:/)
+  assert.match(css, /\[data-status="off"\] \.radio-bar button::before \{background:/)
   assert.match(css, /\[data-status="off"\] \.lamp \{background:#262236/)
+  // The pause menu's settings end with the same switch.
+  assert.match(src('game/input/menu.js'), /\{do:'toggleMusic', name:'Radio', label:'Radio', show:onOff\('music','radio','quiet'\)\}\n\]/)
 })

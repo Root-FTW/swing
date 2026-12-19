@@ -75,15 +75,22 @@ test('a sign-up is remembered in one key, and the play ID is read but never made
   assert.equal(store.size,2)
 })
 
-test('the form is built in only with SIGNUP=on, and only then is there an address to post to',()=>{
+test('signup requires both explicit opt-in and a destination URL',()=>{
   const config=readFileSync(new URL('../vite.config.js',import.meta.url),'utf8')
-  assert.match(config,/const signup=process\.env\.SIGNUP==='on'/)
+  assert.match(config,/const signup=process\.env\.SIGNUP==='on'&&!!process\.env\.SIGNUP_URL/)
   assert.match(config,/__SIGNUP__:signup,/)
-  assert.match(config,/__SIGNUP_URL__:JSON\.stringify\(signup\?/)
-  // Both places make the form only behind the flag, so a build without it leaves it out.
-  for(const file of ['../src/game/input/overlay.js','../src/game/routes/panel.js']){
-    const source=readFileSync(new URL(file,import.meta.url),'utf8')
-    assert.match(source,/__SIGNUP__ \? form\('(menu|results)'\) : null/)
-    assert.equal(source.match(/form\(/g).length,1)
-  }
+  assert.match(config,/__SIGNUP_URL__:JSON\.stringify\(signup\?process\.env\.SIGNUP_URL:''\)/)
+  // Each card fills its stub with the form only behind the flag, so a build
+  // without it leaves it out; the stub made in code asks the flag itself.
+  const overlay=readFileSync(new URL('../src/game/input/overlay.js',import.meta.url),'utf8')
+  const panel=readFileSync(new URL('../src/game/routes/panel.js',import.meta.url),'utf8')
+  assert.match(overlay,/__SIGNUP__ \? fill\(get\('article \.stub'\), 'menu'\) : null/)
+  assert.match(panel,/__SIGNUP__ \? fill\(stub, 'results'\) : null/)
+  assert.doesNotMatch(overlay+panel,/\bform\(/)
+  const stub=readFileSync(new URL('../src/game/input/stub.js',import.meta.url),'utf8')
+  assert.match(stub,/export function stub\(source, \{signup = __SIGNUP__, post, id\} = \{\}\)/)
+  assert.match(stub,/signup: signup \? fill\(node, source, \{post, id\}\) : null/)
+  assert.equal(stub.match(/\bform\(/g).length,1)
+  const ink=readFileSync(new URL('../src/game/input/ink.js',import.meta.url),'utf8')
+  assert.match(ink,/export const stubMarkup = signup => signup \? '<footer class="stub"><div class="news"><\/div><\/footer>' : ''/)
 })

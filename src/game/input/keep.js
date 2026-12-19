@@ -1,5 +1,4 @@
-// The pieces of the page that stay as they are while paused: the city's
-// name, the count of who is playing, the corner Pause button and the radio.
+// The radio tuner can stay open above the pause dialog.
 // The modal dialog leaves the rest of the page inert under its backdrop, so
 // keep(node, back, {home, pad}) holds a piece in the dialog while that is
 // open, above the backdrop and after the card in the focus order, and in
@@ -8,8 +7,8 @@
 // to the screen, so it shows in the same place in either. back() closes
 // what a piece has open, if anything, and says whether one did; buttons()
 // are those of the pieces kept with `pad` (the default) while they are in
-// the dialog, for the gamepad's way round the card. Whether a piece shows
-// is its own affair.
+// the dialog, for the gamepad's way round the card, less any marked
+// data-nopad. Whether a piece shows is its own affair.
 export function keeper(dialog, page) {
   let kept = []
   // A move between the two closes what the piece had open: it opens
@@ -31,5 +30,6 @@ export function keeper(dialog, page) {
     },
     back: () => !!dialog.open && kept.reduce((done, piece) => piece.back() || done, false),
     buttons: () => kept.filter(piece => piece.pad && dialog.contains(piece.node))
-      .flatMap(piece => [...piece.node.matches?.('button') ? [piece.node] : [], ...piece.node.querySelectorAll('button')])}
+      .flatMap(piece => [...piece.node.matches?.('button') ? [piece.node] : [], ...piece.node.querySelectorAll('button')])
+      .filter(button => !button.closest?.('[data-nopad]'))}
 }

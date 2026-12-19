@@ -1,7 +1,5 @@
-// Get Updates: a player may leave an email address to hear when the author
-// makes something new. Built in only when the build sets SIGNUP=on (see
-// vite.config.js), and then offered in two places, under the pause menu's
-// options and under the race's results card, and never asked for otherwise.
+// The optional signup form appears under the pause menu and race results
+// only when the build sets SIGNUP=on and SIGNUP_URL (vite.config.js).
 // The address goes in one request, to the address the build names, and
 // nowhere else: not into play counts, the leaderboard or any log.
 
@@ -79,15 +77,14 @@ export async function send(email,source,hp,{url=__SIGNUP_URL__,post=fetch,id}={}
 
 // The block: a separator, the label, a field with Join, the small print and
 // a line for the answer; once the address is on the list, the label and a
-// line saying so, in the same room. `source` says where it is, 'menu' or
-// 'results'. Escape in the field leaves it and goes no further, so it never
+// line saying so, in the same room. `source` says where it is, 'results'
+// from a run's finish and 'menu' from anywhere else, the two the list takes. Escape in the field leaves it and goes no further, so it never
 // closes the menu or the card; the game's own keys already ignore typing in
 // a field.
-export function form(source,{post}={}) {
+export function form(source,{post,id='signup-'+source}={}) {
   const node = document.createElement('form')
   node.className = 'signup'
   node.noValidate = true
-  const id = 'signup-'+source
   node.innerHTML = `
     <label for="${id}">${words.label}</label>
     <div class="join">

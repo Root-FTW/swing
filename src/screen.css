@@ -1,4 +1,13 @@
 @import '@fontsource/barlow-condensed/latin-800-italic.css';
+/* The play screen's shared measures (game/input/controls.css): the edges
+   every corner keeps to, and the corner map's size, which the clock and the
+   radio under it follow. */
+:root{
+  --gx:clamp(12px,2vw,28px);
+  --gy:clamp(10px,2vh,20px);
+  --map:clamp(84px,10vw,128px);
+}
+@media(max-height:300px){:root{--map:72px}}
 html,body{
   background:#18152f;
   color:#ffedcf;
