@@ -169,7 +169,14 @@ async function checkDelivery(page,main,responses){
     // P-256 public point, IV and authentication tag add 65 + 12 + 16 bytes.
     assert.equal((await res.body()).length,sizes.get(pathOf(res))+93)
   }
-  assert.equal(responses.filter(r=>pathOf(r).endsWith('.mp3')).length,0,'Audio was fetched before the first input')
+  // Only the local city sounds may be fetched before the first input.
+  const early=responses.filter(r=>pathOf(r).endsWith('.mp3'))
+  assert(early.length<=1,'Multiple audio downloads before the first input')
+  for(const res of early){
+    assert.equal(new URL(res.url()).origin,root.origin)
+    assert.match(pathOf(res),/^\/assets\/crossings-[\w-]+\.mp3$/)
+  }
+  assert(!responses.some(r=>radio.has(new URL(r.url()).origin)),'Unexpected early radio request')
   if(edge){
     assert.equal(await page.locator('script[src^="https://static.cloudflareinsights.com/beacon.min.js"]').count(),1)
     assert.equal(responses.filter(r=>isBeacon(new URL(r.url()))).length,1)
