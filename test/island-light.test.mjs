@@ -36,7 +36,9 @@ function fakeStage() {
   return {ctx,map,painted,centres,run:(t,x,z) => ticks.forEach(f => f(t,1/30,null,{x,z}))}
 }
 
-test('the light volume keeps every glow and follows the player', () => {
+test('the light volume keeps every glow and follows the player', t => {
+  // Keep this frame within its paint budget even if the test process pauses.
+  t.mock.method(performance,'now',() => 0)
   const s = fakeStage()
   const follow = followGlow(s.ctx,{reach:200,every:1})
   assert.ok(follow && s.map.userData.dynamic)
@@ -53,6 +55,19 @@ test('the light volume keeps every glow and follows the player', () => {
   s.run(1.1,4950,0)
   assert.equal(s.centres.length,1)
   assert.ok(!s.map.needsUpdate)
+})
+
+test('the light origin changes only after the last glow has been painted', () => {
+  const s = fakeStage()
+  followGlow(s.ctx,{reach:200,every:1,paint:0})
+  s.ctx.glow(5000,-20,0,17,0xffbb7f,.9)
+  s.run(1,4900,0)
+  assert.deepEqual(s.painted.map(g => g[0]),[5000])
+  assert.equal(s.ctx.origin.value.x,12)
+  assert.ok(!s.map.needsUpdate)
+  s.run(1.1,4900,0)
+  assert.equal(s.ctx.origin.value.x,4900)
+  assert.ok(s.map.needsUpdate)
 })
 
 test('the night plan covers the island and its centre and size map it to the texture', () => {

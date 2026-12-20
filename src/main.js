@@ -840,8 +840,8 @@ async function start(){
   const pads=portions&&(apple||!!proof&&params.has('pads'))
   // What this device gives the city to hold (budget.js), now that its card
   // is known: the same on every visit, whatever pages before it went
-  // through. ?budget=N asks for N MB. On iOS use the lighter first minute
-  // with sound. Only an explicit ?arm=4 selects the silent experiment.
+  // through. ?budget=N asks for N MB. On iOS use the lower memory budget
+  // throughout the visit and let the player control the sound.
   const means=budget({low,coarse:matchMedia('(pointer:coarse)').matches,memory:navigator.deviceMemory,
     cores:navigator.hardwareConcurrency,gpu:apple?'apple':'',screen:[window.screen.width,window.screen.height],
     ask:params.get('budget'),pick:params.get('arm'),arm:proof?null:0})
@@ -850,17 +850,14 @@ async function start(){
   // memory the sound ever does, and here the page holds almost none. At the
   // first key or tap, where they were decoded before, the city is coming in
   // round the player and the page holds most. A capture leaves them to its
-  // first key, as it did. An arm of the comparison makes no sound at all,
-  // which is why they wait for the budget: the card is opened as the page
-  // starts, and nothing is downloaded by then.
+  // first key, as it did.
   // Not on an iPhone or iPad. There the load lost its graphics twice as
   // often once the sounds were decoded during it (one page in seventeen, from
   // one in thirty-five), and one page in ten failed to open where one in
   // twenty-five had: their sounds are decoded at the first touch again.
   if(means.silent)sound.silence()
   else if(!proof&&!TRIAL.includes(means.kind))sound.ahead()
-  // An arm of the comparison sends the island's painted sheets smaller:
-  // said before the stage paints its own and before any reaches the card.
+  // Apply the sheet size limit before the stage paints its own sheets.
   if(island&&means.sheets)sheets.atMost(means.sheets)
   const ctx=makeStage(opened.renderer,{sky,art,low,portions,pads,quality,sheets})
   ctx.budget=means

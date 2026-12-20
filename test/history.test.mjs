@@ -200,6 +200,9 @@ test('the counts never fall: not below what was stored before, nor if the totals
 })
 
 test('history.sql fills the totals from the records stored, twice changes nothing, and nothing is lost before the deploy',async()=>{
+  // SQLite uses the current UTC day for its seven-day window of resumable
+  // attempts. Start at noon four days ago so t0 can still finish at migration.
+  const start=Math.floor(Date.now()/day)*day-4*day+day/2
   // A database as it stands before the totals, with the counts the earlier
   // Worker stored from every session.
   const {db,sql}=database(':memory:',['play','race','attempts'])
@@ -219,7 +222,8 @@ test('history.sql fills the totals from the records stored, twice changes nothin
   // A Worker deployed before the tables are made changes nothing stored.
   await assert.rejects(recount(db,start+4*day),/no such table/)
   // A run that stopped partway, then the whole file: as if run once.
-  const statements=history.split(/;\n/)
+  const statements=history.split(/;\r?\n/)
+  assert.ok(statements.length>1,'the first run must cover only part of the migration')
   sql.exec(statements.slice(0,Math.floor(statements.length*.7)).join(';\n')+';')
   sql.exec(history)
   same(sql,'after the fill')

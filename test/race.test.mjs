@@ -432,10 +432,12 @@ test('the count rides with the shared lists, and the board stands without it',as
   await assert.rejects(recount(db,noon))
 })
 
-test('the Worker recounts on its schedule, and does nothing without a database',async()=>{
+test('the Worker recounts on its schedule, and does nothing without a database',async t=>{
   const {default:worker}=await import('../worker/index.js')
   const {db,sql}=database()
   await play(db,uuid(),2)
+  // Run the scheduled count ten minutes after the session recorded at noon.
+  t.mock.method(Date,'now',()=>noon+10*60000)
   const work=[]
   await worker.scheduled({cron:'*/10 * * * *'},{PLAY:db},{waitUntil:p=>work.push(p)})
   await Promise.all(work)
