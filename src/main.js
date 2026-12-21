@@ -22,7 +22,7 @@ import {firstView,atBottom,picked,probe} from './probe.js'
 import {figureShadows} from './player/shade.js'
 import {graphics,returns} from './graphics.js'
 import {looker} from './render/fault.js'
-import {vitals,refusal,family} from './vitals.js'
+import {vitals,refusal,family,unlinked} from './vitals.js'
 import {leaderboard,ownBest,player,follow} from './game/routes/board.js'
 import {savedBest} from './game/routes.js'
 import {closet} from './game/closet.js'
@@ -83,8 +83,7 @@ const later=()=>new Promise(resolve=>requestAnimationFrame(()=>resolve()))
 // How long the way to a spot picked on the big map waits at most for the
 // city there to arrive, in seconds, as the way to a course's start does.
 const TRIP=14
-// In Manhattan a phone's High stays within the light tier's pixels and samples.
-const gfx=graphics(params,proof,{capPhoneHigh:island,city:mapName}),{low,quality,portions}=gfx
+const gfx=graphics(params,proof,{city:mapName}),{low,quality,portions}=gfx
 const report=proof?null:vitals()
 // A step of the level of detail is told before anything is made again for
 // it (alive.js, acts): this hears of it first.
@@ -830,15 +829,14 @@ async function start(){
   }
   lived=true
   report?.opened(opened.tried)
-  // On an iPhone or iPad vertex fields are padded (render/pad.js). In the
-  // light capture build ?pads asks for it.
+  // A program the card will not link draws nothing: an error like any other.
+  opened.renderer.debug.onShaderError=(...told)=>{const said=unlinked(...told);console.error(said);report?.error(said)}
   const apple=!proof&&family(opened.renderer.getContext())==='apple'
-  const pads=portions&&(apple||!!proof&&params.has('pads'))
   // What this device gives the game to hold (budget.js), now that its card
   // is known: the same on every visit, whatever pages before it went
   // through. ?budget=N asks for N MB.
-  const touch=matchMedia('(pointer:coarse)').matches
-  const means=budget({low,coarse:touch,cores:navigator.hardwareConcurrency,gpu:apple?'apple':'',ask:params.get('budget')})
+  const touch=gfx.coarse
+  const means=budget({low,coarse:touch,memory:navigator.deviceMemory,cores:navigator.hardwareConcurrency,gpu:apple?'apple':'',ask:params.get('budget')})
   // The city's sounds are fetched and decoded from here, behind the scene's
   // own download and waited for by nothing: decoding them takes the most
   // memory the sound ever does, and here the page holds almost none. At the
@@ -855,7 +853,7 @@ async function start(){
   // its own and before any reaches the card. A city built whole has
   // nothing to hold back, and holds what it is.
   if(island)sheets.atMost(means.sheets)
-  const ctx=makeStage(opened.renderer,{sky,art,low,portions,pads,quality,sheets})
+  const ctx=makeStage(opened.renderer,{sky,art,low,portions,quality,sheets})
   ctx.budget=means
   // Counted at the first frame (vitals.js), with how far into the city the
   // budget reached by then.

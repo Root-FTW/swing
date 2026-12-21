@@ -19,18 +19,25 @@
 // the builders' answers wait on the page, and what can wait for the first
 // touch does (the sounds).
 //
+// What a device is counted as is said here and nowhere else, in two steps,
+// as the page learns of it: its tier as the page starts (lightTier), which the
+// builders and the scene are made for before there is a graphics card; and
+// its memory once the card has said whose it is (memoryOf).
+//
 // The budget is 230 MB for each GB of memory the page can count on:
-//   8 GB on the full tier and 4 on the light one (graphics.js), which a
-//   device is on if it is held in the hand, tells 4 GB or less, or was set
-//   to Low. One that tells less than 4 is counted at 4 all the same: the
-//   browser ends fewer than three in a hundred of an Android phone's
-//   pages, and nothing shows that those with less hold less;
-//   2 GB on an iPhone or iPad. Their browser tells no memory, and gives a
-//   page the same room whatever the device has. It ended four in ten of
+//   what the device tells, no less than 2 GB and no more than its tier's
+//   figure, 8 on the full tier and 4 on the light one; and its tier's
+//   figure where it tells nothing. A phone that told 2 was counted at 4
+//   for a time, as the browser ends fewer than three in a hundred of an
+//   Android phone's pages. Of the phones with the weakest cards, two in
+//   three of which tell 4 GB or less, it ended one in seven, half of them
+//   while the city was being built and a quarter as it was first drawn;
+//   2.2 GB on an iPhone or iPad. Their browser tells no memory, and gives
+//   a page the same room whatever the device has. It ended four in ten of
 //   their pages in the streamed city while they held far more than this,
 //   which turned out to follow how the city was drawn, not what it held
-//   (island/perf/runs.js): so this figure is where they were held while
-//   that was looked for, and is to rise once the count of pages ended
+//   (island/perf/runs.js): they were held at 2 while that was looked for,
+//   and the figure rises a step at a time as the count of pages ended
 //   shows what they keep.
 // ?budget=N asks for N MB whatever the device says.
 // A device holds the same on every visit: what earlier pages went through
@@ -46,8 +53,14 @@ export const EACH = 230*MB
 // their size, and half again for each halving below it.
 export const SHORT = 512*MB
 
-// The GB of memory a page can count on. gpu: the card's family (vitals.js).
-export const memoryOf = ({low = false,coarse = false,gpu} = {}) => gpu === 'apple' && coarse ? 2 : low ? 4 : 8
+// Whether a device is on the light tier: one held in the hand (coarse),
+// one that tells 4 GB of memory or less, or one whose player chose Low.
+export const lightTier = ({coarse = false,memory,mode} = {}) => coarse || memory <= 4 || mode === 'low'
+
+// The GB of memory a page can count on. memory: what the browser tells
+// of it, if anything; gpu: the card's family (vitals.js).
+export const memoryOf = ({low = false,coarse = false,memory,gpu} = {}) =>
+  gpu === 'apple' && coarse ? 2.2 : Math.min(low ? 4 : 8,Math.max(2,memory ?? Infinity))
 
 // The builders a tier may start: one fewer than the cores, three at most
 // and two on the light tier, which loads with one. This is known before
@@ -68,9 +81,9 @@ export function crew({low = false,cores} = {}) {
 //   ahead     whether the sounds are decoded while the page loads, and not
 //             at the first touch
 //   asked     whether ?budget chose the bytes
-export function budget({low = false,coarse = false,cores,gpu,ask} = {}) {
+export function budget({low = false,coarse = false,memory,cores,gpu,ask} = {}) {
   const asked = ask != null && ask !== '' && Number(ask) > 0
-  const bytes = Math.round(asked ? Number(ask)*MB : memoryOf({low,coarse,gpu})*EACH)
+  const bytes = Math.round(asked ? Number(ask)*MB : memoryOf({low,coarse,memory,gpu})*EACH)
   const builders = Math.max(1,Math.min(crew({low,cores}).most,Math.floor(bytes/(2*EACH))))
   return Object.freeze({bytes,builders,card:Math.max(0,bytes-builders*BUILDER),waiting:bytes/32,
     sheets:Math.min(1,2**Math.floor(Math.log2(bytes/SHORT))),ahead:bytes >= SHORT,asked})

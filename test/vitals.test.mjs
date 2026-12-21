@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
-import {tally,describe,family,corner,corners,refusal,stages,families,devices,times,rates,cities,rated,starts,steps,sinces,deeds,stills,busies,views,fixeds,settled,phases,spans,budgets,fills,sides,safaris,side,safari} from '../src/vitals.js'
+import {tally,describe,family,corner,corners,unlinked,refusal,stages,families,devices,times,rates,cities,rated,starts,steps,sinces,deeds,stills,busies,views,fixeds,settled,phases,spans,budgets,fills,sides,safaris,side,safari} from '../src/vitals.js'
 import {budget,MB} from '../src/budget.js'
 import {vitals,sweep} from '../worker/vitals.js'
-import {life,key,room,reaches,lasted,beat,recent,helds,bandOf,acts,near,often} from '../src/alive.js'
+import {life,key,room,reaches,lasted,beat,recent,helds,bandOf,acts,near,often,marked} from '../src/alive.js'
 
 const origin='https://example.com'
 const now=Date.UTC(2026,11,12,8)
@@ -817,6 +817,65 @@ test('the note that a page is alive carries the band of what it holds, and the p
     assert.equal((await vitals(post(page([['died',detail]])),db,now,1)).status,400,detail)
 })
 
+test('a page\'s note tells its release, and the page that counts it tells which release was ended',async()=>{
+  const store=tab()
+  let wall=1e12
+  const open=release=>life({store,city:'manhattan',cities,release,wall:()=>wall})
+  // A release's mark is two hex digits, as a commit's name begins.
+  for(const mark of ['3f','00','a8'])assert.equal(marked(mark),true,mark)
+  for(const mark of ['','3','3fa','3F','zz',' 3f',0x3f,null,undefined,['3f']])assert.equal(marked(mark),false,JSON.stringify(mark))
+  const first=open('3f')
+  first.holds(()=>330*MB)
+  first.stage('input')
+  assert.deepEqual(JSON.parse(store.getItem(key)),{city:'manhattan',stage:'input',at:wall,t:wall,n:0,h:'300',v:'3f',a:'',w:0})
+  wall+=7000
+  first.beat()
+  // Ended without a word. The page that counts it is of a later release:
+  // it tells the mark of the one that was ended, and writes its own.
+  wall+=3000
+  const second=open('a8')
+  assert.equal(second.died,'manhattan input 5 h300 v3f idle')
+  assert.equal(JSON.parse(store.getItem(key)).v,'a8')
+  // With the crowd and after another, the mark comes before those words.
+  store.setItem(room,'in')
+  second.stage('page')
+  wall+=700
+  assert.equal(open('a8').died,'manhattan page 0 va8 crowd again')
+  store.removeItem(room)
+  // A build that could not tell its release writes none, and a note with
+  // none, as pages wrote before, counts as it did; so does one whose mark
+  // is not one.
+  const plain=open()
+  assert.equal('v' in JSON.parse(store.getItem(key)),false)
+  for(const mark of ['','3fa']){
+    open(mark)
+    assert.equal('v' in JSON.parse(store.getItem(key)),false,mark)
+  }
+  plain.stage('input')
+  wall+=100
+  assert.equal(open('a8').died,'manhattan input 0 again idle')
+  for(const [v,told] of [[undefined,'sunset input 5 h500'],['3f','sunset input 5 h500 v3f'],['3F','sunset input 5 h500'],['3fa','sunset input 5 h500'],
+    [63,'sunset input 5 h500'],[null,'sunset input 5 h500'],['b1','sunset input 5 h500 vb1']]){
+    store.setItem(key,JSON.stringify({city:'sunset',stage:'input',at:wall-6000,t:wall,n:0,h:'500',v}))
+    assert.equal(open('a8').died,told,JSON.stringify(v))
+  }
+
+  // The Worker counts a label with a mark or without, and with the word of
+  // the pages of before; it refuses a mark that is not one, or out of place.
+  const {db,rows}=memory()
+  assert.equal((await vitals(post(page([['died','manhattan input 5 h300 v3f idle']])),db,now,1)).status,204)
+  assert.deepEqual(rows().map(r=>[r.kind,r.detail,r.n]),[['died','manhattan input 5 h300 v3f idle',1]])
+  for(const held of ['',' h0',' h300'])for(const mark of ['',' v00',' v3f',' vff',' b0',' b4'])
+    for(const more of ['',' again',' crowd',' crowd again',' crowd again tile',' idle']){
+      const label='sunset frame 10'+held+mark+more
+      assert.equal((await vitals(post(page([['died',label]])),db,now,1)).status,204,label)
+    }
+  for(const detail of ['manhattan input 5 v3','manhattan input 5 v3fa','manhattan input 5 v3F','manhattan input 5 vzz','manhattan input 5 v',
+    'manhattan input 5 3f','manhattan input 5 v3f h300','manhattan input 5 crowd v3f','manhattan input 5 idle v3f','manhattan input 5 b1 v3f',
+    'manhattan input 5 v3f b1','manhattan input 5 v3f v3f','manhattan v3f input 5','manhattan input 5  v3f'])
+    assert.equal((await vitals(post(page([['died',detail]])),db,now,1)).status,400,detail)
+})
+
 test('the Worker counts a device\'s budget by its size and how far it reached, and still takes what an older build sent',async()=>{
   const {db,rows}=memory()
   assert.deepEqual(budgets,['0','200','400','800','1600'])
@@ -1235,4 +1294,22 @@ test('a page counts the corner its card reads a flat field at, once at its first
   // The page reads what the renderer set (render/open.js) by the switch's own numbers.
   const open=readFileSync(new URL('../src/render/open.js',import.meta.url),'utf8')
   assert.match(open,/corner\?\.provokingVertexWEBGL\(corner\.FIRST_VERTEX_CONVENTION_WEBGL\)/)
+})
+
+test('a program the card will not link is told as an error, by its material\'s name',()=>{
+  const vertex='#version 300 es\n#define SHADER_TYPE ShaderMaterial\n#define SHADER_NAME Island far walls\nvoid main(){}'
+  const card=logs=>({getShaderSource:s=>s===vertex?vertex:null,getShaderInfoLog:s=>logs[s]??'',getProgramInfoLog:()=>logs.program??null})
+  const said=unlinked(card({[vertex]:'ERROR: 0:12: no such function',program:'Vertex shader is not compiled.'}),{},vertex,'f')
+  assert.equal(said,'Not linked: Island far walls: ERROR: 0:12: no such function')
+  assert.match(describe(said),/^[\da-f]{8} Not linked: Island far walls: ERROR: 0:12: no such function$/)
+  assert.equal(unlinked(card({f:'ERROR: in the fragment',program:'p'}),{},vertex,'f'),'Not linked: Island far walls: ERROR: in the fragment')
+  assert.equal(unlinked(card({program:'Varyings do not match'}),{},vertex,'f'),'Not linked: Island far walls: Varyings do not match')
+  assert.equal(unlinked(card({}),{},'other','f'),'Not linked: unnamed: ')
+  // The renderer tells the page of each, and the page tells it on.
+  const main=readFileSync(new URL('../src/main.js',import.meta.url),'utf8')
+  assert.match(main,/opened\.renderer\.debug\.onShaderError=\(\.\.\.told\)=>\{const said=unlinked\(\.\.\.told\);console\.error\(said\);report\?\.error\(said\)\}/)
+  // The same moment the renderer writes its own line at, and only there.
+  const three=readFileSync(new URL('../node_modules/three/src/renderers/webgl/WebGLProgram.js',import.meta.url),'utf8')
+  assert.match(three,/renderer\.debug\.onShaderError\( gl, program, glVertexShader, glFragmentShader \)/)
+  assert.match(three,/'#define SHADER_NAME ' \+ parameters\.shaderName/)
 })

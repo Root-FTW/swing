@@ -2,24 +2,34 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import * as made from '../src/budget.js'
-import {MB,BUILDER,EACH,SHORT,memoryOf,crew,budget} from '../src/budget.js'
+import {MB,BUILDER,EACH,SHORT,lightTier,memoryOf,crew,budget} from '../src/budget.js'
 
 const read = f => readFileSync(new URL(f,import.meta.url),'utf8').replaceAll('\r\n','\n')
 
-test('a device counts on its tier\'s memory, whatever it tells, and an iPhone or iPad on little',() => {
+test('a device counts on the memory it tells, between 2 GB and its tier\'s figure, and an iPhone or iPad on little',() => {
   assert.equal(memoryOf(),8,'the full tier')
   assert.equal(memoryOf({low:true}),4,'the light tier')
-  assert.equal(memoryOf({low:true,coarse:true,gpu:'mali'}),4,'a phone')
-  // What a browser tells of its memory chooses the tier (graphics.js) and
-  // nothing here: a phone of 2 GB holds what one of 8 does.
-  for (const memory of [undefined,.5,1,2,4,8,32]) {
-    assert.equal(memoryOf({memory}),8)
-    assert.equal(memoryOf({low:true,coarse:true,memory,gpu:'adreno'}),4)
+  assert.equal(memoryOf({low:true,coarse:true,gpu:'mali'}),4,'a phone that tells nothing')
+  // What a browser tells: no less than 2, no more than the tier's figure.
+  for (const [memory,light,full] of [[undefined,4,8],[.25,2,2],[.5,2,2],[1,2,2],[2,2,2],[4,4,4],[8,4,8],[32,4,8]]) {
+    assert.equal(memoryOf({low:true,coarse:true,memory,gpu:'adreno'}),light,'a phone that tells '+memory)
+    assert.equal(memoryOf({low:true,memory}),light,'a computer on the light tier that tells '+memory)
+    assert.equal(memoryOf({memory}),full,'the full tier, told '+memory)
   }
-  assert.match(read('../src/graphics.js'),/const low=proof\?params\.has\('low'\):\n\s*coarse\|\|navigator\.deviceMemory<=4\|\|mode==='low'/)
-  // An iPhone or iPad. A Mac is an Apple card too, and no phone.
-  assert.equal(memoryOf({low:true,coarse:true,gpu:'apple'}),2)
-  assert.equal(memoryOf({coarse:true,gpu:'apple'}),2)
+  assert.match(read('../src/graphics.js'),/const low=proof\?params\.has\('low'\):lightTier\(\{coarse,memory:navigator\.deviceMemory,mode\}\)/)
+  // The light tier: held in the hand, 4 GB or less told, or Low chosen.
+  assert.equal(lightTier(),false)
+  assert.equal(lightTier({memory:8,mode:'auto'}),false)
+  assert.equal(lightTier({mode:'high'}),false)
+  assert.equal(lightTier({coarse:true,memory:8}),true)
+  assert.equal(lightTier({memory:4}),true)
+  assert.equal(lightTier({memory:.5}),true)
+  assert.equal(lightTier({memory:8,mode:'low'}),true)
+  assert.equal(lightTier({memory:undefined}),false,'a browser that tells nothing')
+  // An iPhone or iPad, whatever it told. A Mac is an Apple card too, and no phone.
+  assert.equal(memoryOf({low:true,coarse:true,gpu:'apple'}),2.2)
+  assert.equal(memoryOf({low:true,coarse:true,memory:8,gpu:'apple'}),2.2)
+  assert.equal(memoryOf({coarse:true,gpu:'apple'}),2.2)
   assert.equal(memoryOf({gpu:'apple'}),8)
   assert.equal(memoryOf({low:true,gpu:'apple'}),4)
 })
@@ -31,13 +41,15 @@ test('the budget is so many bytes a GB, and everything sized by the device follo
   assert.deepEqual(of({}),[1840,3,1360,1,true],'a computer')
   assert.deepEqual(of({low:true}),[920,2,600,1,true],'the light tier')
   assert.deepEqual(of({low:true,coarse:true,gpu:'adreno'}),[920,2,600,1,true],'a phone')
-  assert.deepEqual(of({low:true,coarse:true,memory:2,gpu:'mali'}),[920,2,600,1,true],'a phone of 2 GB')
-  assert.deepEqual(of({low:true,coarse:true,gpu:'apple'}),[460,1,300,.5,false],'an iPhone or iPad')
+  assert.deepEqual(of({low:true,coarse:true,memory:8,gpu:'mali'}),[920,2,600,1,true],'a phone that tells 8 GB')
+  assert.deepEqual(of({low:true,coarse:true,memory:2,gpu:'mali'}),[460,1,300,.5,false],'a phone that tells 2 GB')
+  assert.deepEqual(of({low:true,memory:2}),[460,1,300,.5,false],'a computer that tells 2 GB')
+  assert.deepEqual(of({low:true,coarse:true,gpu:'apple'}),[506,1,346,.5,false],'an iPhone or iPad')
   // The same from every field: no device has a line of its own.
   for (const low of [false,true]) for (const coarse of [false,true]) for (const gpu of ['apple','adreno',''])
     for (const cores of [undefined,1,2,4,8,16]) {
       const b = budget({low,coarse,cores,gpu}), who = JSON.stringify({low,coarse,cores,gpu})
-      assert.equal(b.bytes,memoryOf({low,coarse,gpu})*EACH,who)
+      assert.equal(b.bytes,Math.round(memoryOf({low,coarse,gpu})*EACH),who)
       assert.equal(b.card,b.bytes-b.builders*BUILDER,who)
       assert(b.builders >= 1 && b.builders <= crew({low,cores}).most,who)
       assert(b.card > 0 && b.card < b.bytes,who)
@@ -97,7 +109,7 @@ test('nothing a page went through makes the pages after it hold less',() => {
   for (const past of [{step:1},{step:2},{died:1},{died:2},{ended:2},{lost:true},{returned:{run:true}},{arm:0},{pick:'0'}])
     assert.deepEqual(budget({...iphone,...past}),budget(iphone),JSON.stringify(past))
   // The budget keeps no note in the browser, reads none and draws no lot.
-  assert.deepEqual(Object.keys(made).sort(),['BUILDER','EACH','MB','SHORT','budget','crew','memoryOf'])
+  assert.deepEqual(Object.keys(made).sort(),['BUILDER','EACH','MB','SHORT','budget','crew','lightTier','memoryOf'])
   const page = ['../src/budget.js','../src/main.js','../src/island/spare.js','../src/island/reach.js'].map(read).join('\n')
   assert.doesNotMatch(page,/swing-budget|history\(\(\)=>localStorage|past\?\.(step|played)/)
   assert.doesNotMatch(read('../src/budget.js'),/localStorage|Math\.random|screen/)
@@ -110,8 +122,8 @@ test('iPhones and iPads defer sound until input and ignore old silent-mode links
   for (const screen of [[390,844],[820,1180]]) {
     const device = {low:true,coarse:true,gpu:'apple',screen}
     const mode = budget(device)
-    assert.equal(mode.bytes,460*MB)
-    assert.equal(mode.card,300*MB)
+    assert.equal(mode.bytes,506*MB)
+    assert.equal(mode.card,346*MB)
     assert.equal(mode.waiting,mode.bytes/32)
     assert.equal(mode.sheets,.5)
     assert.equal(mode.ahead,false)
@@ -122,7 +134,7 @@ test('iPhones and iPads defer sound until input and ignore old silent-mode links
 test('the page reads the device\'s budget once and each thing it sizes reads it from there',() => {
   const main = read('../src/main.js'), city = read('../src/island/index.js')
   assert.equal(main.match(/budget\(\{/g)?.length,1,'made once')
-  assert.match(main,/const means=budget\(\{low,coarse:touch,cores:navigator\.hardwareConcurrency,gpu:apple\?'apple':'',ask:params\.get\('budget'\)\}\)/)
+  assert.match(main,/const means=budget\(\{low,coarse:touch,memory:navigator\.deviceMemory,cores:navigator\.hardwareConcurrency,gpu:apple\?'apple':'',ask:params\.get\('budget'\)\}\)/)
   // The card's part goes to the streamed city, which counts what else is there.
   assert.match(main,/ctx\.card=proof&&!means\.asked\?null:means\.card/)
   assert.match(main,/ctx\.room=params\.has\('room'\)\?Number\(params\.get\('room'\)\)\*1048576:0/)
