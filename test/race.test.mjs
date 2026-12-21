@@ -315,13 +315,13 @@ test('the count reads as the top of the board, or every name when they all fit',
 })
 
 // A play session's totals as the game posts them to /play, with `challenges` race starts.
-async function play(db,player,challenges,session=uuid()){
+async function play(db,player,challenges,session=uuid(),now=noon){
   const {activity}=await import('../worker/activity.js')
   const body=JSON.stringify({version:1,session,player,input:'touch',revision:1,live:1,active_ms:60000,frames:3600,
     swings:0,dives:0,jumps:0,climbs:0,resets:0,challenges,finishes:0,shares:0,metres:100,peak_cms:100,
     swing_ms:0,run_ms:60000,air_ms:0,climb_ms:0,swim_ms:0})
   const response=await activity(new Request(origin+'/play',{method:'POST',body,headers:{Origin:origin,
-    'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))}}),db,noon)
+    'Content-Type':'application/json','Content-Length':String(Buffer.byteLength(body))}}),db,now)
   assert.equal(response.status,204)
 }
 
@@ -435,9 +435,10 @@ test('the count rides with the shared lists, and the board stands without it',as
 test('the Worker recounts on its schedule, and does nothing without a database',async t=>{
   const {default:worker}=await import('../worker/index.js')
   const {db,sql}=database()
-  await play(db,uuid(),2)
-  // Run the scheduled count ten minutes after the session recorded at noon.
-  t.mock.method(Date,'now',()=>noon+10*60000)
+  // Record today's play and run the scheduled count ten minutes later.
+  const played=Date.now()
+  await play(db,uuid(),2,uuid(),played)
+  t.mock.method(Date,'now',()=>played+10*60000)
   const work=[]
   await worker.scheduled({cron:'*/10 * * * *'},{PLAY:db},{waitUntil:p=>work.push(p)})
   await Promise.all(work)

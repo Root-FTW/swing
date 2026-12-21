@@ -200,9 +200,9 @@ test('the counts never fall: not below what was stored before, nor if the totals
 })
 
 test('history.sql fills the totals from the records stored, twice changes nothing, and nothing is lost before the deploy',async()=>{
-  // SQLite uses the current UTC day for its seven-day window of resumable
-  // attempts. Start at noon four days ago so t0 can still finish at migration.
-  const start=Math.floor(Date.now()/day)*day-4*day+day/2
+  // history.sql reads the clock (date('now')) to know which sessions may
+  // still change, so these records are dated from today, not a fixed day.
+  const today=new Date(),start=Date.UTC(today.getUTCFullYear(),today.getUTCMonth(),today.getUTCDate(),12)-4*day
   // A database as it stands before the totals, with the counts the earlier
   // Worker stored from every session.
   const {db,sql}=database(':memory:',['play','race','attempts'])
