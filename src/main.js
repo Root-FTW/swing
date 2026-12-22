@@ -772,7 +772,7 @@ function realtime(ctx,game,wardrobe){
   function playSolo(){
     if(online.on)return
     ui.say('Play multiplayer to join the room',3200)
-    if(ui.menu.viewing!=='panel')openCrowd()
+    if(ui.menu.viewing!=='panel')page('crowd')
   }
   if(online.on&&!shy&&!gfx.returned)together(3000)
   else if(invite&&!online.on)setTimeout(playSolo,3000)
@@ -848,11 +848,12 @@ async function start(){
   // often once they were decoded during it (one page in seventeen, from one
   // in thirty-five).
   if(!proof&&means.ahead)sound.ahead()
-  // A streamed city spends the budget, and its painted sheets go to the
-  // card at the share the budget gives them: said before the stage paints
-  // its own and before any reaches the card. A city built whole has
-  // nothing to hold back, and holds what it is.
-  if(island)sheets.atMost(means.sheets)
+  // The painted sheets go to the card at the share the budget gives them,
+  // in every city: said before the stage paints its own and before any
+  // reaches the card. A streamed city spends the rest of the budget
+  // (island/index.js); a city built whole has nothing else to hold back,
+  // and its sheets are most of what it holds.
+  sheets.atMost(means.sheets)
   const ctx=makeStage(opened.renderer,{sky,art,low,portions,quality,sheets})
   ctx.budget=means
   // Counted at the first frame (vitals.js), with how far into the city the
