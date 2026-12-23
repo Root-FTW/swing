@@ -53,9 +53,11 @@ assert(first.length,'The build does not hold out/pack.bin')
 const types={'.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.woff':'font/woff',
   '.mp3':'audio/mpeg','.webp':'image/webp'}
 const faces=assets.filter(path=>path.endsWith('.webp'))
+const jellyPromo=/jellygames\.tv|swing-jelly|jelly-title|Jelly Games/i
 for(const path of assets){
   assert(Object.hasOwn(types,extname(path)),'Unexpected public asset '+path)
   const disk=readFileSync(join(build,path))
+  if(/\.(?:js|css)$/.test(path))assert(!jellyPromo.test(disk.toString('utf8')),'Promotional content in '+path)
   const ASSETS={fetch:async input=>new URL(input.url||input).pathname===path?new Response(disk):new Response(null,{status:404})}
   for(const method of ['GET','HEAD']){
     const res=await worker.fetch(new Request('https://example.com'+path,{method}),{ASSETS})
@@ -153,6 +155,7 @@ async function checkDelivery(page,main,responses){
   const html=await main.text()
   assert.match(html,/<title>swingverse<\/title>/)
   assert.doesNotMatch(html,/renderboy|earthtojake|id="(?:made-with|dawn-made)"/i)
+  assert.doesNotMatch(html,jellyPromo)
   assert(html.includes(readFileSync(new URL('../LICENSE',import.meta.url),'utf8').trim()),'Missing game license')
   assert.doesNotMatch(html,/\/scene\/|\.(?:glb|gltf|bin|fbx)\b/i)
   assert.equal(main.headers()['x-content-type-options'],'nosniff')

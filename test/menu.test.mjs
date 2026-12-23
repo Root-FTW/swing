@@ -173,6 +173,14 @@ test('the menu never shows promotional links or leaves an empty footer',()=>{
   assert.match(block('.stub form.signup button'),/min-height:44px;/)
 })
 
+test('the game has no Jelly Games popup or promotional footer in any build',()=>{
+  const promo = /__JELLY__|process\.env\.JELLY\b|\/jelly\/|swing-jelly|jellygames\.tv|Jelly Games|jelly-title/i
+  for (const card of [html,markup(),markup({signup:false})]) assert.doesNotMatch(card,promo)
+  for (const file of ['vite.config.js','index.html','src/main.js','src/card.js','src/game/input/ink.js',
+    'src/game/input/menu.js','src/game/input/overlay.js','src/game/input/stub.js','src/game/routes/panel.js'])
+    assert.doesNotMatch(read(file),promo,file)
+})
+
 test('only signup-enabled pause and results cards have a footer with a form',()=>{
   assert.match(read('src/game/input/menu.js'),/\$\{stubMarkup\(signup\)\}`/)
   const panel = read('src/game/routes/panel.js')
